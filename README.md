@@ -10,11 +10,12 @@
 - [x] **Boss Đêm 8 (Thanh Tra Nợ) & 9/9 Ending + Sổ Nợ (Codex):** Đủ 6 Ending hợp đồng NPC (`1–6`), 2 Ending Độc Hành (`7, 8`) và Ending Bí Mật (`9` Noir), mở khóa tuần tự NPC mới & xem tiến trình trong **Sổ Nợ (`Tab`)**.
 - [x] **Chế Độ Bất Tận (Endless Mode) & Tay Cầm (Gamepad API):** Chọn **1 Trợ Thủ** + **1 Vũ Khí Khởi Đầu**, stack đồ vô hạn, lửa cạn +15% mỗi 5 đêm, Boss xuất hiện mỗi 8 đêm.
 
-## Điều khiển
-- `W A S D` / Phím mũi tên (hoặc Left Stick / D-Pad Tay cầm): Di chuyển
+## Điều khiển (Phong cách Don't Starve Together)
+- `W A S D` / Phím mũi tên (hoặc Left Stick / D-Pad Tay cầm): Di chuyển tương đối theo góc xoay camera hiện tại (`W` luôn đi thẳng lên phía trên màn hình)
+- `Q` / `E`: Xoay góc camera mượt mà `±45°`
 - `Chuột` (hoặc Right Stick / `X` / `RT`): Nhắm & Chém
 - `Shift` (hoặc `A` / `LB`): Lướt (*Dash*)
-- `E` / `Space` (hoặc `Y` / `RB`): Kích hoạt **Kỹ năng Tối Thượng**
+- `Space` (hoặc `Y` / `RB`): Kích hoạt **Kỹ năng Tối Thượng** (hoặc bỏ qua Biên Lai Đòi Nợ)
 - `1` / `2` / `3`: Mua / Mặc cả / Bỏ đi trong vòng vàng NPC (hoặc chọn Hợp Đồng Đêm 6)
 - `F` (hoặc `B`): Bán 100% ngọn lửa cuối khi đứng sát Boss Đêm 8 (*Nghỉ Việc Ngang*)
 - `Tab`: Mở/đóng **Sổ Nợ (Codex)**

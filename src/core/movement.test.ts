@@ -13,6 +13,7 @@ import {
   createInitialPlayerBody,
   createInitialRunState,
   normalizeMoveInput,
+  rotateMoveInputByCameraYaw,
   stepPlayerMovement,
   triggerDash,
 } from './movement.ts';
@@ -80,5 +81,35 @@ describe('core/movement', () => {
     const second = triggerDash(cooled, { x: 0, z: 0 });
     expect(second.triggered).toBe(true);
     expect(second.body.dashDir).toEqual({ x: cooled.facingX, z: 0 });
+  });
+
+  it('rotates WASD movement relative to camera yaw so W always moves straight up on screen', () => {
+    const w = { x: 0, z: -1 };
+    const d = { x: 1, z: 0 };
+
+    const at0 = rotateMoveInputByCameraYaw(w, 0);
+    expect(at0.x).toBeCloseTo(0, 5);
+    expect(at0.z).toBeCloseTo(-1, 5);
+
+    const wAt90 = rotateMoveInputByCameraYaw(w, Math.PI / 2);
+    expect(wAt90.x).toBeCloseTo(-1, 5);
+    expect(wAt90.z).toBeCloseTo(0, 5);
+
+    const dAt90 = rotateMoveInputByCameraYaw(d, Math.PI / 2);
+    expect(dAt90.x).toBeCloseTo(0, 5);
+    expect(dAt90.z).toBeCloseTo(-1, 5);
+
+    const wAt45 = rotateMoveInputByCameraYaw(w, Math.PI / 4);
+    expect(Math.hypot(wAt45.x, wAt45.z)).toBeCloseTo(1, 5);
+    expect(wAt45.x).toBeCloseTo(-Math.SQRT1_2, 5);
+    expect(wAt45.z).toBeCloseTo(-Math.SQRT1_2, 5);
+
+    const wAtNeg45 = rotateMoveInputByCameraYaw(w, -Math.PI / 4);
+    expect(wAtNeg45.x).toBeCloseTo(Math.SQRT1_2, 5);
+    expect(wAtNeg45.z).toBeCloseTo(-Math.SQRT1_2, 5);
+
+    const wAt180 = rotateMoveInputByCameraYaw(w, Math.PI);
+    expect(wAt180.x).toBeCloseTo(0, 5);
+    expect(wAt180.z).toBeCloseTo(1, 5);
   });
 });

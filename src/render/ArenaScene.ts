@@ -21,12 +21,10 @@ import {
   createBossInspectorSprite,
   createCampfireFrames,
   createCrowNpcSprite,
-  createDeadTreeSprite,
   createEliteSprite,
   createGamblerNpcSprite,
   createGroundTexture,
   createGruntSprite,
-  createLanternPostSprite,
   createMeteorSprite,
   createNotaryNpcSprite,
   createPlayerSprite,
@@ -112,10 +110,8 @@ export class ArenaScene {
   private readonly projTex: THREE.CanvasTexture;
   private readonly woodTex: THREE.CanvasTexture;
   private readonly fireFrames: THREE.CanvasTexture[];
-  private readonly treeTex: THREE.CanvasTexture;
-  private readonly postTex: THREE.CanvasTexture;
 
-  private readonly perimeterBillboards: THREE.Mesh[] = [];
+  private readonly perimeterProps: THREE.Object3D[] = [];
   private readonly playerRoot: THREE.Group;
   private readonly playerStandee: THREE.Mesh;
   private readonly playerAimRing: THREE.Group;
@@ -162,8 +158,11 @@ export class ArenaScene {
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-  private readonly cameraOffset = new THREE.Vector3(0, 14.5, 16.0);
-  private readonly cameraTarget = new THREE.Vector3(0, 0, 0);
+  private readonly cameraDistance = 20.5;
+  private readonly cameraPitchRad = (31 * Math.PI) / 180;
+  private cameraYaw = 0;
+  private targetCameraYaw = 0;
+  private readonly cameraTarget = new THREE.Vector3(0, 0.35, 0);
   private currentNightTheme = -1;
 
   constructor(container: HTMLElement) {
@@ -186,21 +185,25 @@ export class ArenaScene {
 
     const aspect = container.clientWidth / Math.max(1, container.clientHeight);
     this.camera = new THREE.PerspectiveCamera(38, aspect, 0.1, 120);
-    this.camera.position.copy(this.cameraOffset);
+    const initHoriz = Math.cos(this.cameraPitchRad) * this.cameraDistance;
+    const initHeight = Math.sin(this.cameraPitchRad) * this.cameraDistance;
+    this.camera.position.set(0, initHeight, initHoriz);
     this.camera.lookAt(this.cameraTarget);
 
-    this.ambientLight = new THREE.AmbientLight(preset.ambientColor, 0.95);
+    this.ambientLight = new THREE.AmbientLight(preset.ambientColor, 0.85);
     this.scene.add(this.ambientLight);
 
-    const moonLight = new THREE.DirectionalLight(0x9ec5ff, 0.36);
+    const moonLight = new THREE.DirectionalLight(0xa89f91, 0.28);
     moonLight.position.set(-6, 16, 10);
     this.scene.add(moonLight);
 
-    this.fireLight = new THREE.PointLight(preset.fireLightColor, 52, 30, 1.35);
-    this.fireLight.position.set(0, 2.3, 0);
+    this.fireLight = new THREE.PointLight(preset.fireLightColor, 58, 34, 1.3);
+    this.fireLight.position.set(0, 2.1, 0);
     this.fireLight.castShadow = true;
     this.fireLight.shadow.mapSize.set(1024, 1024);
-    this.fireLight.shadow.bias = -0.002;
+    this.fireLight.shadow.camera.near = 0.5;
+    this.fireLight.shadow.camera.far = 36;
+    this.fireLight.shadow.bias = -0.0025;
     this.scene.add(this.fireLight);
 
     // 2D Pixel Art Textures
@@ -237,32 +240,30 @@ export class ArenaScene {
     this.projTex = createProjectileSprite();
     this.woodTex = createSoulWoodSprite();
     this.fireFrames = createCampfireFrames();
-    this.treeTex = createDeadTreeSprite();
-    this.postTex = createLanternPostSprite();
 
     // Ground Floor
-    const groundGeo = new THREE.CircleGeometry(ARENA_RADIUS, 64);
+    const groundGeo = new THREE.CircleGeometry(ARENA_RADIUS + 2.5, 64);
     groundGeo.rotateX(-Math.PI / 2);
     this.groundMat = new THREE.MeshStandardMaterial({
       map: this.groundTexture,
       color: preset.groundTint,
-      roughness: 0.95,
+      roughness: 0.96,
       metalness: 0.02,
     });
     const groundMesh = new THREE.Mesh(groundGeo, this.groundMat);
     groundMesh.receiveShadow = true;
     this.scene.add(groundMesh);
 
-    const borderGeo = new THREE.RingGeometry(ARENA_RADIUS - 0.2, ARENA_RADIUS + 0.22, 64);
+    const borderGeo = new THREE.RingGeometry(ARENA_RADIUS - 0.16, ARENA_RADIUS + 0.18, 64);
     borderGeo.rotateX(-Math.PI / 2);
     const borderMesh = new THREE.Mesh(
       borderGeo,
-      new THREE.MeshBasicMaterial({ color: 0x3b5275, side: THREE.DoubleSide }),
+      new THREE.MeshBasicMaterial({ color: 0x3b2f26, side: THREE.DoubleSide }),
     );
     borderMesh.position.y = 0.02;
     this.scene.add(borderMesh);
 
-    this.build2DPerimeterCutouts();
+    this.build3DPerimeterDiorama();
 
     // Dynamic Light Radius & Delivery Ring
     const lightRingGeo = new THREE.RingGeometry(0.97, 1.0, 64);
@@ -380,22 +381,101 @@ export class ArenaScene {
     this.scene.add(this.ashParticles);
   }
 
-  private build2DPerimeterCutouts(): void {
-    const count = 16;
+  /**
+   * Builds 20 minimalist 3D low-poly diorama props around the arena rim
+   * (twisted dead trees, tilted gravestones, dry grass tufts) so the campfire
+   * casts long dramatic shadows across the dark soil.
+   */
+  private build3DPerimeterDiorama(): void {
+    const barkMat = new THREE.MeshStandardMaterial({ color: 0x261d17, roughness: 0.96 });
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x3b3531, roughness: 0.94 });
+    const grassMat = new THREE.MeshStandardMaterial({ color: 0x4b3f2b, roughness: 0.95 });
+
+    const count = 20;
     for (let i = 0; i < count; i++) {
-      const a = (i / count) * Math.PI * 2;
-      const dist = ARENA_RADIUS + 0.85 + (i % 2) * 0.55;
-      const isPost = i % 4 === 0;
-      const standee = createBillboardStandee(
-        isPost ? this.postTex : this.treeTex,
-        isPost ? 1.8 : 2.6,
-        isPost ? 2.7 : 2.9,
-        false,
-      );
-      standee.position.set(Math.cos(a) * dist, 0, Math.sin(a) * dist);
-      this.perimeterBillboards.push(standee);
-      this.scene.add(standee);
+      const a = (i / count) * Math.PI * 2 + ((i % 3) - 1) * 0.06;
+      const dist = ARENA_RADIUS - 0.35 + (i % 3) * 0.72;
+      const propGroup = new THREE.Group();
+      propGroup.position.set(Math.cos(a) * dist, 0, Math.sin(a) * dist);
+      propGroup.rotation.y = a + (i % 5) * 0.5;
+
+      const kind = i % 3;
+      if (kind === 0) {
+        // Twisted Dead Tree
+        const trunk = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.14, 0.28, 3.2, 6),
+          barkMat,
+        );
+        trunk.position.y = 1.6;
+        trunk.rotation.z = ((i % 2 === 0 ? 1 : -1) * 0.08);
+        trunk.castShadow = true;
+        trunk.receiveShadow = true;
+        propGroup.add(trunk);
+
+        const branch1 = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.05, 0.11, 1.35, 5),
+          barkMat,
+        );
+        branch1.position.set(0.45, 2.35, 0);
+        branch1.rotation.z = -0.82;
+        branch1.castShadow = true;
+        propGroup.add(branch1);
+
+        const branch2 = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.04, 0.09, 1.1, 5),
+          barkMat,
+        );
+        branch2.position.set(-0.38, 2.05, 0.18);
+        branch2.rotation.z = 0.76;
+        branch2.rotation.x = 0.25;
+        branch2.castShadow = true;
+        propGroup.add(branch2);
+      } else if (kind === 1) {
+        // Tilted Gravestone (Bia mộ)
+        const slab = new THREE.Mesh(new THREE.BoxGeometry(0.92, 1.55, 0.3), stoneMat);
+        slab.position.y = 0.75;
+        slab.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.14;
+        slab.rotation.x = 0.06;
+        slab.castShadow = true;
+        slab.receiveShadow = true;
+        propGroup.add(slab);
+
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.3, 6), stoneMat);
+        cap.rotation.x = Math.PI / 2;
+        cap.position.set(0, 1.52, 0);
+        cap.castShadow = true;
+        propGroup.add(cap);
+      } else {
+        // Dry Grass Tuft (Bụi cỏ khô)
+        for (let b = 0; b < 4; b++) {
+          const blade = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.95 + (b % 2) * 0.25, 4), grassMat);
+          const ba = (b / 4) * Math.PI * 2;
+          blade.position.set(Math.cos(ba) * 0.18, 0.45, Math.sin(ba) * 0.18);
+          blade.rotation.z = Math.cos(ba) * 0.34;
+          blade.rotation.x = Math.sin(ba) * 0.34;
+          blade.castShadow = true;
+          propGroup.add(blade);
+        }
+      }
+
+      this.perimeterProps.push(propGroup);
+      this.scene.add(propGroup);
     }
+  }
+
+  public rotateCamera(direction: -1 | 1): void {
+    this.targetCameraYaw += direction * (Math.PI / 4);
+  }
+
+  public getCameraYaw(): number {
+    return this.cameraYaw;
+  }
+
+  private getScreenRightFlip(from: Vec2, toward: Vec2): 1 | -1 {
+    const dx = toward.x - from.x;
+    const dz = toward.z - from.z;
+    const screenRight = dx * Math.cos(this.cameraYaw) - dz * Math.sin(this.cameraYaw);
+    return screenRight >= 0 ? 1 : -1;
   }
 
   private alignBillboard(
@@ -499,28 +579,30 @@ export class ArenaScene {
       this.ashParticles.geometry.attributes.position.needsUpdate = true;
     }
 
-    // Camera Follow + Shake
+    // Camera Follow + Smooth Q/E 45deg Orbit Rotation + 31deg Pitch + Shake
     const targetX = world.player.pos.x * 0.42;
     const targetZ = world.player.pos.z * 0.42;
     const lerp = 1 - Math.exp(-8 * dt);
     this.cameraTarget.x += (targetX - this.cameraTarget.x) * lerp;
     this.cameraTarget.z += (targetZ - this.cameraTarget.z) * lerp;
 
+    const yawLerp = 1 - Math.exp(-10 * dt);
+    this.cameraYaw += (this.targetCameraYaw - this.cameraYaw) * yawLerp;
+
     const shakeX = world.screenShake > 0 ? Math.sin(t * 57) * world.screenShake * 0.6 : 0;
     const shakeZ = world.screenShake > 0 ? Math.cos(t * 63) * world.screenShake * 0.6 : 0;
 
+    const horizDist = Math.cos(this.cameraPitchRad) * this.cameraDistance;
+    const heightY = Math.sin(this.cameraPitchRad) * this.cameraDistance;
+
     this.camera.position.set(
-      this.cameraTarget.x + this.cameraOffset.x + shakeX,
-      this.cameraOffset.y,
-      this.cameraTarget.z + this.cameraOffset.z + shakeZ,
+      this.cameraTarget.x + Math.sin(this.cameraYaw) * horizDist + shakeX,
+      heightY,
+      this.cameraTarget.z + Math.cos(this.cameraYaw) * horizDist + shakeZ,
     );
-    this.camera.lookAt(this.cameraTarget.x + shakeX, 0, this.cameraTarget.z + shakeZ);
+    this.camera.lookAt(this.cameraTarget.x + shakeX, 0.35, this.cameraTarget.z + shakeZ);
 
-    for (const prop of this.perimeterBillboards) {
-      this.alignBillboard(prop, 1, 0, 1);
-    }
-
-    // Campfire & Light Radius
+    // Campfire & Organic Flickering PointLight
     const fireGone = world.runState.fireLevel <= 0;
     this.fireStandee.visible = !fireGone;
     const fireRatio = fireGone ? 0.02 : Math.max(0.08, world.runState.fireLevel / 100);
@@ -539,9 +621,18 @@ export class ArenaScene {
     this.alignBillboard(this.fireStandee, 1, 0, fireScale);
     this.fireStandee.scale.x = fireScale;
 
-    const flicker = fireGone ? 0 : Math.sin(t * 14) * 1.8 + Math.cos(t * 21) * 1.1;
-    this.fireLight.intensity = fireGone ? 2.5 : (50 + lanternCount * 12) * fireRatio + flicker;
-    this.fireLight.distance = lightR * 2.05;
+    const organicFlicker = fireGone
+      ? 0
+      : Math.sin(t * 13.7) * 3.2 + Math.cos(t * 23.3) * 2.1 + Math.sin(t * 41.1) * 1.1;
+    this.fireLight.intensity = fireGone
+      ? 2.5
+      : Math.max(8, (56 + lanternCount * 12) * fireRatio + organicFlicker);
+    this.fireLight.distance = lightR * 2.15;
+    this.fireLight.position.set(
+      fireGone ? 0 : Math.sin(t * 17.3) * 0.08,
+      2.1 + (fireGone ? 0 : Math.cos(t * 24.1) * 0.07),
+      fireGone ? 0 : Math.cos(t * 19.7) * 0.08,
+    );
 
     (this.deliveryRing.material as THREE.MeshBasicMaterial).opacity =
       world.phase === 'NIGHT_6_CONTRACT' && world.contractState?.playerNearSolo
@@ -550,20 +641,23 @@ export class ArenaScene {
           ? 0.58 + Math.sin(t * 8) * 0.2
           : 0.16;
 
-    // Player Standee
+    // Player Standee with crisp Don't Starve Paper-Cutout Wobble
     const frenzy = isEmberFrenzy(world.runState.fireLevel);
     const walkBob =
       world.player.isMoving && world.player.dashTimer <= 0
-        ? Math.abs(Math.sin(t * 16)) * 0.12
-        : 0;
+        ? Math.abs(Math.sin(t * 18)) * 0.16
+        : Math.sin(t * 3.5) * 0.025;
     const walkWobble =
-      world.player.isMoving && world.player.dashTimer <= 0 ? Math.sin(t * 16) * 0.09 : 0;
+      world.player.isMoving && world.player.dashTimer <= 0 ? Math.sin(t * 18) * 0.14 : 0;
+
+    const playerScreenFlip: 1 | -1 =
+      Math.cos(world.aimAngle - this.cameraYaw) >= 0 ? 1 : -1;
 
     this.playerRoot.position.set(world.player.pos.x, 0, world.player.pos.z);
     this.playerStandee.position.y = walkBob;
     this.alignBillboard(
       this.playerStandee,
-      world.player.facingX,
+      world.player.isMoving ? world.player.facingX : playerScreenFlip,
       walkWobble,
       world.player.dashTimer > 0 ? 0.85 : 1.0,
     );
@@ -663,11 +757,11 @@ export class ArenaScene {
       }
 
       const target = enemy.kind === 'thief' ? { x: 0, z: 0 } : world.player.pos;
-      const flip: 1 | -1 = target.x >= enemy.pos.x ? 1 : -1;
+      const flip = this.getScreenRightFlip(enemy.pos, target);
       const isFrozen = enemy.freezeTimer > 0;
       const speedMult = isFrozen ? 0 : enemy.slowTimer > 0 ? 0.5 : 1.0;
-      const hop = isFrozen ? 0 : Math.abs(Math.sin(t * 11 * speedMult + enemy.id)) * 0.1;
-      const wobble = isFrozen ? 0 : Math.sin(t * 11 * speedMult + enemy.id) * 0.08;
+      const hop = isFrozen ? 0 : Math.abs(Math.sin(t * 13 * speedMult + enemy.id)) * 0.14;
+      const wobble = isFrozen ? 0 : Math.sin(t * 13 * speedMult + enemy.id) * 0.13;
 
       entry.root.position.set(enemy.pos.x, 0, enemy.pos.z);
       entry.standee.position.y = hop;
@@ -788,10 +882,10 @@ export class ArenaScene {
     }
 
     if (this.bossStandee) {
-      const flip: 1 | -1 = world.player.pos.x >= boss.pos.x ? 1 : -1;
+      const flip = this.getScreenRightFlip(boss.pos, world.player.pos);
       const isFrozen = boss.freezeTimer > 0;
-      const stride = isFrozen ? 0 : Math.abs(Math.sin(t * 9)) * 0.14;
-      const tilt = isFrozen ? 0 : Math.sin(t * 9) * 0.06;
+      const stride = isFrozen ? 0 : Math.abs(Math.sin(t * 10)) * 0.16;
+      const tilt = isFrozen ? 0 : Math.sin(t * 10) * 0.1;
       this.bossStandee.position.y = stride;
       this.alignBillboard(this.bossStandee, flip, tilt, 1);
 
@@ -866,8 +960,8 @@ export class ArenaScene {
       0.15 + Math.sin(t * 6) * 0.08,
       world.companionPos.z,
     );
-    const flip: 1 | -1 = world.player.pos.x >= world.companionPos.x ? 1 : -1;
-    this.alignBillboard(this.companionStandee, flip, Math.sin(t * 5) * 0.05, 1);
+    const flip = this.getScreenRightFlip(world.companionPos, world.player.pos);
+    this.alignBillboard(this.companionStandee, flip, Math.sin(t * 6) * 0.09, 1);
   }
 
   private syncNight6Contract(world: GameWorldState, t: number): void {
@@ -939,8 +1033,8 @@ export class ArenaScene {
     for (const cand of world.contractState.candidates) {
       const entry = this.contractStandees.get(cand.npcId);
       if (!entry) continue;
-      const flip: 1 | -1 = world.player.pos.x >= cand.pos.x ? 1 : -1;
-      this.alignBillboard(entry.standee, flip, Math.sin(t * 4 + cand.pos.x) * 0.04, 1);
+      const flip = this.getScreenRightFlip(cand.pos, world.player.pos);
+      this.alignBillboard(entry.standee, flip, Math.sin(t * 4 + cand.pos.x) * 0.05, 1);
       (entry.disc.material as THREE.MeshBasicMaterial).opacity = cand.playerNear
         ? 0.34 + Math.sin(t * 9) * 0.08
         : 0.13;
@@ -1067,8 +1161,8 @@ export class ArenaScene {
 
     this.npcGroup.position.set(world.activeNpc.pos.x, 0, world.activeNpc.pos.z);
     if (this.npcStandee) {
-      const flip: 1 | -1 = world.player.pos.x >= world.activeNpc.pos.x ? 1 : -1;
-      this.alignBillboard(this.npcStandee, flip, Math.sin(t * 4) * 0.03, 1);
+      const flip = this.getScreenRightFlip(world.activeNpc.pos, world.player.pos);
+      this.alignBillboard(this.npcStandee, flip, Math.sin(t * 4.5) * 0.05, 1);
     }
     if (this.npcLight) {
       this.npcLight.position.set(world.activeNpc.pos.x, 2.2, world.activeNpc.pos.z);
@@ -1282,8 +1376,9 @@ export class ArenaScene {
     this.meteorTex.dispose();
     this.projTex.dispose();
     this.woodTex.dispose();
-    this.treeTex.dispose();
-    this.postTex.dispose();
+    for (const p of this.perimeterProps) {
+      this.disposeObjectGroup(p);
+    }
     for (const f of this.fireFrames) f.dispose();
     for (const k of Object.keys(this.npcTexMap) as TraderNpcId[]) {
       this.npcTexMap[k].dispose();

@@ -703,25 +703,32 @@ export function createGroundTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d');
 
   if (ctx) {
-    ctx.fillStyle = '#141923';
+    // Don't Starve Together dark hand-inked charcoal earth base
+    ctx.fillStyle = '#161210';
     ctx.fillRect(0, 0, 64, 64);
 
     for (let y = 0; y < 64; y++) {
       for (let x = 0; x < 64; x++) {
-        const hash = (x * 73856093) ^ (y * 19349663);
-        const mod = Math.abs(hash) % 23;
-        if (x % 16 === 0 || y % 16 === 0) {
-          ctx.fillStyle = '#0d1118';
-          ctx.fillRect(x, y, 1, 1);
-        } else if (mod === 0) {
-          ctx.fillStyle = '#1f2737';
+        const h1 = Math.abs((x * 73856093) ^ (y * 19349663));
+        const h2 = Math.abs((x * 83492791) ^ (y * 2971215073));
+        const m1 = h1 % 37;
+        const m2 = h2 % 29;
+
+        if (m1 === 0) {
+          // Hand-drawn rough ash crack / pebble stroke
+          ctx.fillStyle = '#0d0a09';
           ctx.fillRect(x, y, 2, 1);
-        } else if (mod === 1) {
-          ctx.fillStyle = '#10141d';
+        } else if (m1 === 1 || m1 === 2) {
+          // Warm dark soil patch
+          ctx.fillStyle = '#221c18';
           ctx.fillRect(x, y, 1, 1);
-        } else if (mod === 2) {
-          ctx.fillStyle = '#283246';
-          ctx.fillRect(x, y, 1, 1);
+        } else if (m2 === 0) {
+          // Subtle dry tuft / scratch hatching
+          ctx.fillStyle = '#2b231d';
+          ctx.fillRect(x, y, 1, 2);
+        } else if ((x + y * 3) % 41 === 0) {
+          ctx.fillStyle = '#1b1613';
+          ctx.fillRect(x, y, 2, 1);
         }
       }
     }
@@ -730,6 +737,6 @@ export function createGroundTexture(): THREE.CanvasTexture {
   const texture = finalizePixelTexture(canvas);
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(9, 9);
+  texture.repeat.set(10, 10);
   return texture;
 }

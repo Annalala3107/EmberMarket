@@ -1,4 +1,5 @@
 import './style.css';
+import { rotateMoveInputByCameraYaw } from './core/movement.ts';
 import type { EndlessLoadout, TradeChoice, Vec2 } from './core/types.ts';
 import { getSoloUpgrades } from './core/upgrades.ts';
 import {
@@ -46,7 +47,7 @@ function bootstrap(): void {
     const right = pressedKeys.has('KeyD') || pressedKeys.has('ArrowRight') ? 1 : 0;
     const up = pressedKeys.has('KeyW') || pressedKeys.has('ArrowUp') ? 1 : 0;
     const down = pressedKeys.has('KeyS') || pressedKeys.has('ArrowDown') ? 1 : 0;
-    return { x: right - left, z: down - up };
+    return rotateMoveInputByCameraYaw({ x: right - left, z: down - up }, arenaScene.getCameraYaw());
   };
 
   const handleTrade = (choice: TradeChoice): void => {
@@ -131,6 +132,16 @@ function bootstrap(): void {
 
     if (hud.isBlockingModalOpen()) return;
 
+    if (event.code === 'KeyQ') {
+      arenaScene.rotateCamera(-1);
+      return;
+    }
+
+    if (event.code === 'KeyE') {
+      arenaScene.rotateCamera(1);
+      return;
+    }
+
     if (world.phase === 'NIGHT_RECEIPT' && event.code === 'Space') {
       event.preventDefault();
       skipNightReceipt(world);
@@ -169,14 +180,9 @@ function bootstrap(): void {
 
     if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') {
       tryPlayerDash(world, readKeyboardMoveInput());
-    } else if (event.code === 'KeyE') {
-      tryActivateUltimate(world);
     } else if (event.code === 'Space') {
-      if (world.runState.activeUltimateId) {
-        tryActivateUltimate(world);
-      } else {
-        tryPlayerDash(world, readKeyboardMoveInput());
-      }
+      event.preventDefault();
+      tryActivateUltimate(world);
     } else if (event.code === 'KeyF') {
       sellFinalFireToBoss(world);
     } else if (event.code === 'Digit1') {
@@ -235,9 +241,10 @@ function bootstrap(): void {
     lastTime = now;
 
     const gp = gamepad.poll();
+    const yaw = arenaScene.getCameraYaw();
     const kbMove = readKeyboardMoveInput();
-    const move: Vec2 =
-      Math.hypot(gp.move.x, gp.move.z) > 0.1 ? gp.move : kbMove;
+    const gpMove = rotateMoveInputByCameraYaw(gp.move, yaw);
+    const move: Vec2 = Math.hypot(gp.move.x, gp.move.z) > 0.1 ? gpMove : kbMove;
 
     if (!hud.isBlockingModalOpen()) {
       if (gp.dashJustPressed) tryPlayerDash(world, move);
@@ -246,8 +253,9 @@ function bootstrap(): void {
       if (gp.tradeChoiceJustPressed) handleTrade(gp.tradeChoiceJustPressed);
     }
 
+    const gpAimWorld = gp.aimAngle !== null ? gp.aimAngle - yaw : null;
     const aimAngle =
-      gp.aimAngle ??
+      gpAimWorld ??
       arenaScene.computeAimAngleFromMouse(mouseClientX, mouseClientY, world.player.pos) ??
       world.aimAngle;
 

@@ -56,6 +56,19 @@ export function normalizeMoveInput(input: Vec2): Vec2 {
   return { x: input.x / len, z: input.z / len };
 }
 
+/**
+ * Rotates raw screen-space WASD input (W = {0,-1}, D = {+1,0}) into world XZ coordinates
+ * relative to the camera's current yaw rotation so pressing W always moves straight up on screen.
+ */
+export function rotateMoveInputByCameraYaw(raw: Vec2, cameraYaw: number): Vec2 {
+  const c = Math.cos(cameraYaw);
+  const s = Math.sin(cameraYaw);
+  return {
+    x: raw.x * c + raw.z * s,
+    z: -raw.x * s + raw.z * c,
+  };
+}
+
 /** Triggers a dash along the current movement vector (or facing direction if idle). */
 export function triggerDash(
   body: PlayerBody,

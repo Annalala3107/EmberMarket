@@ -58,6 +58,8 @@ export interface HudCallbacks {
  * - Expanded F1 Debug Drawer
  */
 export class HudOverlay {
+  private readonly cinemaVignetteEl: HTMLDivElement;
+  private readonly filmGrainEl: HTMLDivElement;
   private readonly vignetteEl: HTMLDivElement;
   private readonly root: HTMLDivElement;
   private readonly nightLabelEl: HTMLDivElement;
@@ -147,6 +149,14 @@ export class HudOverlay {
 
   constructor(container: HTMLElement, callbacks: HudCallbacks) {
     this.callbacks = callbacks;
+    this.cinemaVignetteEl = document.createElement('div');
+    this.cinemaVignetteEl.className = 'cinema-vignette';
+    container.appendChild(this.cinemaVignetteEl);
+
+    this.filmGrainEl = document.createElement('div');
+    this.filmGrainEl.className = 'film-grain';
+    container.appendChild(this.filmGrainEl);
+
     this.vignetteEl = document.createElement('div');
     this.vignetteEl.className = 'frenzy-vignette';
     container.appendChild(this.vignetteEl);
@@ -155,22 +165,16 @@ export class HudOverlay {
     this.root.className = 'hud-root';
     this.root.innerHTML = `
       <div class="hud-top">
-        <div class="hud-badge">
-          <div class="hud-title">Chợ Đêm Ranh Giới — Full Content (2.5D)</div>
+        <div class="hud-badge hud-badge--compact">
+          <div class="hud-title">Chợ Đêm Ranh Giới</div>
           <div class="hud-subtitle" data-night-label>Đêm 1 • Sương Mù Xanh</div>
-          <div class="legend-row">
-            <span><i class="dot dot--blue"></i>Bạn</span>
-            <span><i class="dot dot--red"></i>Quái / Boss</span>
-            <span><i class="dot dot--orange"></i>Lửa &amp; Củi</span>
-            <span><i class="dot dot--yellow"></i>6 NPC</span>
-            <span class="gamepad-pill" data-gamepad-pill style="display: none">🎮 Tay cầm</span>
-          </div>
+          <span class="gamepad-pill" data-gamepad-pill style="display: none">🎮 Tay cầm</span>
         </div>
 
-        <div class="hud-badge hud-stats">
+        <div class="hud-badge hud-stats hud-stats--compact">
           <div>
             <div class="stat-row">
-              <span>🟠 Lửa Trại</span>
+              <span>🔥 Lửa Trại</span>
               <span data-fire-val>100%</span>
             </div>
             <div class="bar-track">
@@ -178,7 +182,7 @@ export class HudOverlay {
             </div>
           </div>
           <div class="frenzy-pill" data-frenzy-pill>
-            🔥 EMBER FRENZY (&lt;30% Lửa): Tăng mạnh ST &amp; Tốc chạy!
+            🔥 TÀN TRO ĐIÊN CUỒNG (&lt;30% Lửa)
           </div>
           <div>
             <div class="stat-row">
@@ -191,7 +195,7 @@ export class HudOverlay {
           </div>
           <div data-ult-block style="display: none">
             <div class="stat-row">
-              <span data-ult-label>☄️ Tối Thượng (E)</span>
+              <span data-ult-label>☄️ Tối Thượng (Space)</span>
               <span data-ult-val>Sẵn sàng</span>
             </div>
             <div class="bar-track">
@@ -199,19 +203,15 @@ export class HudOverlay {
             </div>
           </div>
           <div class="stat-row">
-            <span>❤️ Sinh Lực</span>
+            <span>❤️ Máu</span>
             <span data-hp-val>♥ ♥ ♥ ♥</span>
           </div>
-          <div class="stat-row">
-            <span>⚔️ Quái đã hạ</span>
-            <span data-kills-val>0</span>
-          </div>
-          <div class="stat-row">
-            <span>💸 Tổng Lửa Đã Bán</span>
-            <span data-sold-val>0%</span>
+          <div class="stat-row stat-row--meta">
+            <span>⚔️ Hạ: <strong data-kills-val>0</strong></span>
+            <span>💸 Đã bán: <strong data-sold-val>0%</strong></span>
           </div>
           <div class="wood-carry-pill" data-wood-carry>
-            🪵 Củi Hồn đang vác: 0 (Hạ quái đỏ để nhặt)
+            🪵 Củi Hồn: 0
           </div>
           <div class="upgrades-row" data-upgrades-row></div>
         </div>
@@ -228,16 +228,16 @@ export class HudOverlay {
           <div class="boss-bar-fill" data-boss-hp-fill style="width: 100%"></div>
         </div>
         <button class="boss-quit-btn" data-boss-quit style="display: none">
-          🪪 Đang áp sát Boss! Bấm [Phím F] Bán 100% Ngọn Lửa Cuối (Nghỉ Việc Ngang)
+          🪪 Áp sát Boss! Bấm [Phím F] Bán 100% Ngọn Lửa Cuối (Nghỉ Việc Ngang)
         </button>
       </div>
 
       <div class="hud-bottom">
         <div class="controls-hint">
           <kbd>WASD</kbd> Di chuyển •
-          <kbd>Chuột</kbd> Chém •
+          <kbd>Q</kbd><kbd>E</kbd> Xoay Camera •
           <kbd>Shift</kbd> Lướt •
-          <kbd>E</kbd>/<kbd>Space</kbd> Tối Thượng •
+          <kbd>Space</kbd> Tối Thượng •
           <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> Giao kèo
         </div>
         <div class="hud-bottom-actions">
@@ -420,7 +420,7 @@ export class HudOverlay {
         <button class="sandbox-btn" data-dbg="ult_notary">⚖️ Công Chứng</button>
         <button class="sandbox-btn" data-dbg="ult_soul">🕊️ Cứu Rỗi</button>
         <button class="sandbox-btn" data-dbg="ult_crow">🐦‍⬛ Quạ</button>
-        <button class="sandbox-btn" data-dbg="cast_ult">🚀 Nổ Ult (E)</button>
+        <button class="sandbox-btn" data-dbg="cast_ult">🚀 Nổ Ult (Space)</button>
         <button class="sandbox-btn" data-dbg="frenzy">🔥 25%</button>
         <button class="sandbox-btn" data-dbg="heal">🟠 +30%</button>
         <button class="sandbox-btn" data-dbg="sold100">💸 +100% Bán</button>
@@ -799,7 +799,7 @@ export class HudOverlay {
     if (world.runState.activeUltimateId) {
       const ultDef = ULTIMATE_DEFINITIONS[world.runState.activeUltimateId as UltimateId];
       this.ultBlockEl.style.display = 'block';
-      this.ultLabelEl.textContent = `${ultDef?.icon ?? '⚡'} ${ultDef?.name ?? 'Tối Thượng'} (E)`;
+      this.ultLabelEl.textContent = `${ultDef?.icon ?? '⚡'} ${ultDef?.name ?? 'Tối Thượng'} (Space)`;
       const maxUlt = Math.max(1, world.ultimateMaxCooldown);
       const ultReadyPct = Math.max(
         0,
@@ -807,7 +807,7 @@ export class HudOverlay {
       );
       this.ultBarEl.style.width = `${ultReadyPct}%`;
       this.ultValueEl.textContent =
-        world.ultimateCooldown <= 0 ? 'Sẵn sàng [E]' : `${world.ultimateCooldown.toFixed(1)}s`;
+        world.ultimateCooldown <= 0 ? 'Sẵn sàng [Space]' : `${world.ultimateCooldown.toFixed(1)}s`;
     } else {
       this.ultBlockEl.style.display = 'none';
     }
@@ -821,11 +821,11 @@ export class HudOverlay {
     this.soldValueEl.textContent = `${Math.round(world.runState.totalFireSold)}%`;
 
     if (world.woodBlockTimer > 0) {
-      this.woodCarryEl.textContent = `🚫 Bị khóa nhặt Củi (${world.woodBlockTimer.toFixed(1)}s)`;
+      this.woodCarryEl.textContent = `🚫 Khóa nhặt Củi (${world.woodBlockTimer.toFixed(1)}s)`;
     } else if (world.carryingWoodCount > 0) {
-      this.woodCarryEl.textContent = `🪵 Đang vác ${world.carryingWoodCount} Củi (+${Math.round(world.carryingWoodValue)}% Lửa) ➔ Lại gần Lửa Cam!`;
+      this.woodCarryEl.textContent = `🪵 Đang vác ${world.carryingWoodCount} Củi (+${Math.round(world.carryingWoodValue)}% Lửa)`;
     } else {
-      this.woodCarryEl.textContent = '🪵 Củi Hồn đang vác: 0 (Hạ quái đỏ để nhặt)';
+      this.woodCarryEl.textContent = '🪵 Củi Hồn: 0';
     }
 
     if (world.runState.ownedUpgrades.length !== this.lastUpgradeCount) {
