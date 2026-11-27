@@ -4,11 +4,22 @@ import {
   CAMPFIRE_COLLISION_RADIUS,
   CAMPFIRE_DELIVERY_RADIUS,
 } from '../core/constants.ts';
-import type { EnemyEntity, GameWorldState, Vec2 } from '../core/types.ts';
+import type { EnemyEntity, EnemyKind, GameWorldState, Vec2 } from '../core/types.ts';
 import { countUpgrade } from '../core/upgrades.ts';
 import { getLightRadiusForFire, isEmberFrenzy } from '../core/world.ts';
 import { getAtmosphereForNight } from '../data/atmosphere.ts';
-import { createGroundTexture } from './spriteGenerator.ts';
+import {
+  createCampfireFrames,
+  createDeadTreeSprite,
+  createEliteSprite,
+  createGroundTexture,
+  createGruntSprite,
+  createLanternPostSprite,
+  createNpcSprite,
+  createPlayerSprite,
+  createSoulWoodSprite,
+  createThiefSprite,
+} from './spriteGenerator.ts';
 
 export interface ScreenProjection {
   x: number;
@@ -17,11 +28,48 @@ export interface ScreenProjection {
 }
 
 /**
- * 3D Graybox Renderer using colored Capsules & Cubes:
- * - Blue Capsule: Player (Bạn)
- * - Red Capsules/Cubes: Enemies (Quái vật)
- * - Orange Cubes + PointLight: Campfire & Soul Wood (Lửa trại & Củi Hồn)
- * - Yellow Capsule + Yellow Ring: NPC Trader (NPC Giao dịch)
+ * Helper that builds a flat 2D Cutout / Pixel-Art Standee Plane that casts 3D PointLight shadows.
+ */
+function createBillboardStandee(
+  texture: THREE.CanvasTexture,
+  width: number,
+  height: number,
+  unlit = false,
+): THREE.Mesh {
+  const geo = new THREE.PlaneGeometry(width, height);
+  // Shift pivot to bottom center (y = 0 at feet!) so standees stand cleanly on the 3D ground
+  geo.translate(0, height / 2, 0);
+
+  const mat = unlit
+    ? new THREE.MeshBasicMaterial({
+        map: texture,
+        alphaTest: 0.5,
+        side: THREE.DoubleSide,
+      })
+    : new THREE.MeshStandardMaterial({
+        map: texture,
+        alphaTest: 0.5,
+        side: THREE.DoubleSide,
+        roughness: 0.88,
+        metalness: 0.04,
+      });
+
+  const mesh = new THREE.Mesh(geo, mat);
+  if (!unlit) {
+    mesh.castShadow = true;
+    mesh.customDistanceMaterial = new THREE.MeshDistanceMaterial({
+      map: texture,
+      alphaTest: 0.5,
+    });
+  }
+  return mesh;
+}
+
+/**
+ * True 2.5D Renderer (Cult of the Lamb / Don't Starve style):
+ * - 3D Circular Stone Floor + Dynamic 3D PointLight + 3D Cast Shadows + FogExp2
+ * - ALL Characters, Enemies, NPC, Campfire, Soul Wood & Perimeter Props are flat 2D Pixel-Art
+ *   Billboard Standees (`NearestFilter`) facing the tilted camera!
  */
 export class ArenaScene {
   private readonly container: HTMLElement;
@@ -30,50 +78,51 @@ export class ArenaScene {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly ambientLight: THREE.AmbientLight;
   private readonly fireLight: THREE.PointLight;
-  private readonly groundTexture: THREE.CanvasTexture;
-  private readonly groundMat: THREE.MeshStandardMaterial;
 
-  // Player (Blue Capsule)
-  private readonly playerGroup: THREE.Group;
-  private readonly playerBodyMat: THREE.MeshStandardMaterial;
-  private readonly aimIndicatorMesh: THREE.Mesh;
+  // Textures
+  private readonly groundTexture: THREE.CanvasTexture;
+  private readonly playerTex: THREE.CanvasTexture;
+  private readonly playerFlashTex: THREE.CanvasTexture;
+  private readonly enemyTexMap: Record<EnemyKind, THREE.CanvasTexture>;
+  private readonly enemyFlashTexMap: Record<EnemyKind, THREE.CanvasTexture>;
+  private readonly npcTex: THREE.CanvasTexture;
+  private readonly woodTex: THREE.CanvasTexture;
+  private readonly fireFrames: THREE.CanvasTexture[];
+  private readonly treeTex: THREE.CanvasTexture;
+  private readonly postTex: THREE.CanvasTexture;
+
+  // 2.5D Standees & Props
+  private readonly perimeterBillboards: THREE.Mesh[] = [];
+  private readonly playerRoot: THREE.Group;
+  private readonly playerStandee: THREE.Mesh;
+  private readonly playerAimRing: THREE.Group;
   private readonly carryStackGroup: THREE.Group;
   private readonly orbitGroup: THREE.Group;
 
-  // Campfire (Orange Cubes + Radius Rings)
-  private readonly fireGroup: THREE.Group;
-  private readonly fireCoreCubes: THREE.Mesh[] = [];
+  private readonly fireStandee: THREE.Mesh;
   private readonly lightRadiusRing: THREE.Mesh;
   private readonly deliveryRing: THREE.Mesh;
 
-  // Dynamic Entity Pools / Maps
-  private readonly enemyMeshes = new Map<number, THREE.Group>();
-  private readonly woodMeshes = new Map<number, THREE.Mesh>();
+  private readonly enemyGroups = new Map<number, { root: THREE.Group; standee: THREE.Mesh; kind: EnemyKind }>();
+  private readonly woodStandees = new Map<number, THREE.Mesh>();
   private readonly slashMeshes = new Map<number, THREE.Mesh>();
   private readonly shockwaveMeshes = new Map<number, THREE.Mesh>();
-  private readonly trailMeshes = new Map<number, THREE.Mesh>();
-  private npcGroup: THREE.Group | null = null;
-  private npcLight: THREE.PointLight | null = null;
+  private readonly trailStandees = new Map<number, THREE.Mesh>();
 
-  // Shared Geometries & Materials
-  private readonly woodGeo = new THREE.BoxGeometry(0.36, 0.24, 0.36);
-  private readonly woodMat = new THREE.MeshStandardMaterial({
-    color: 0xf97316,
-    emissive: 0xea580c,
-    emissiveIntensity: 0.65,
-    roughness: 0.4,
-  });
-  private readonly hitFlashMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  private npcGroup: THREE.Group | null = null;
+  private npcStandee: THREE.Mesh | null = null;
+  private npcLight: THREE.PointLight | null = null;
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-  private readonly cameraOffset = new THREE.Vector3(0, 13.8, 13.2);
+  // Slightly tighter 38° FOV at ~42° angle gives authentic diorama / 2.5D paper-stage look!
+  private readonly cameraOffset = new THREE.Vector3(0, 14.5, 16.0);
   private readonly cameraTarget = new THREE.Vector3(0, 0, 0);
   private currentNightTheme = -1;
 
   constructor(container: HTMLElement) {
     this.container = container;
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(container.clientWidth, container.clientHeight);
     this.renderer.shadowMap.enabled = true;
@@ -84,43 +133,64 @@ export class ArenaScene {
     this.scene = new THREE.Scene();
     const preset = getAtmosphereForNight(1);
     this.scene.background = new THREE.Color(preset.fogColor);
-    this.scene.fog = new THREE.FogExp2(preset.fogColor, 0.026);
+    this.scene.fog = new THREE.FogExp2(preset.fogColor, 0.025);
 
     const aspect = container.clientWidth / Math.max(1, container.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(45, aspect, 0.1, 120);
+    this.camera = new THREE.PerspectiveCamera(38, aspect, 0.1, 120);
     this.camera.position.copy(this.cameraOffset);
     this.camera.lookAt(this.cameraTarget);
 
-    this.ambientLight = new THREE.AmbientLight(preset.ambientColor, 0.9);
+    this.ambientLight = new THREE.AmbientLight(preset.ambientColor, 0.95);
     this.scene.add(this.ambientLight);
 
-    const dirLight = new THREE.DirectionalLight(0x9ec5ff, 0.45);
-    dirLight.position.set(-8, 18, 10);
-    this.scene.add(dirLight);
+    const moonLight = new THREE.DirectionalLight(0x9ec5ff, 0.38);
+    moonLight.position.set(-6, 16, 10);
+    this.scene.add(moonLight);
 
-    this.fireLight = new THREE.PointLight(0xff8c38, 48, 28, 1.35);
-    this.fireLight.position.set(0, 2.2, 0);
+    this.fireLight = new THREE.PointLight(0xff8c38, 52, 30, 1.35);
+    this.fireLight.position.set(0, 2.3, 0);
     this.fireLight.castShadow = true;
     this.fireLight.shadow.mapSize.set(1024, 1024);
-    this.fireLight.shadow.bias = -0.0015;
+    this.fireLight.shadow.bias = -0.002;
     this.scene.add(this.fireLight);
 
-    // Arena Circular Floor
+    // Initialize 2D Pixel Art Textures (`NearestFilter`)
     this.groundTexture = createGroundTexture();
+    this.playerTex = createPlayerSprite(false);
+    this.playerFlashTex = createPlayerSprite(true);
+    this.enemyTexMap = {
+      grunt: createGruntSprite(false),
+      thief: createThiefSprite(false),
+      elite: createEliteSprite(false),
+    };
+    this.enemyFlashTexMap = {
+      grunt: createGruntSprite(true),
+      thief: createThiefSprite(true),
+      elite: createEliteSprite(true),
+    };
+    this.npcTex = createNpcSprite();
+    this.woodTex = createSoulWoodSprite();
+    this.fireFrames = createCampfireFrames();
+    this.treeTex = createDeadTreeSprite();
+    this.postTex = createLanternPostSprite();
+
+    // 3D Arena Floor (receives 3D shadows from 2D pixel sprites!)
     const groundGeo = new THREE.CircleGeometry(ARENA_RADIUS, 64);
     groundGeo.rotateX(-Math.PI / 2);
-    this.groundMat = new THREE.MeshStandardMaterial({
-      map: this.groundTexture,
-      color: 0xb8cce0,
-      roughness: 0.92,
-      metalness: 0.05,
-    });
-    const groundMesh = new THREE.Mesh(groundGeo, this.groundMat);
+    const groundMesh = new THREE.Mesh(
+      groundGeo,
+      new THREE.MeshStandardMaterial({
+        map: this.groundTexture,
+        color: 0xb8cce0,
+        roughness: 0.95,
+        metalness: 0.02,
+      }),
+    );
     groundMesh.receiveShadow = true;
     this.scene.add(groundMesh);
 
-    // Outer Arena Wall Ring
-    const borderGeo = new THREE.RingGeometry(ARENA_RADIUS - 0.22, ARENA_RADIUS + 0.25, 64);
+    // Arena Border Ring
+    const borderGeo = new THREE.RingGeometry(ARENA_RADIUS - 0.2, ARENA_RADIUS + 0.22, 64);
     borderGeo.rotateX(-Math.PI / 2);
     const borderMesh = new THREE.Mesh(
       borderGeo,
@@ -129,9 +199,9 @@ export class ArenaScene {
     borderMesh.position.y = 0.02;
     this.scene.add(borderMesh);
 
-    this.buildPerimeterCubes();
+    this.build2DPerimeterCutouts();
 
-    // Dynamic Orange Light Radius Ring (expands/shrinks with fireLevel)
+    // Dynamic Orange Light Radius Ring on Floor
     const lightRingGeo = new THREE.RingGeometry(0.97, 1.0, 64);
     lightRingGeo.rotateX(-Math.PI / 2);
     this.lightRadiusRing = new THREE.Mesh(
@@ -139,14 +209,14 @@ export class ArenaScene {
       new THREE.MeshBasicMaterial({
         color: 0xf97316,
         transparent: true,
-        opacity: 0.35,
+        opacity: 0.36,
         side: THREE.DoubleSide,
       }),
     );
     this.lightRadiusRing.position.y = 0.025;
     this.scene.add(this.lightRadiusRing);
 
-    // Delivery Zone Ring around Campfire
+    // Campfire Delivery Ring on Floor
     const delivGeo = new THREE.RingGeometry(
       CAMPFIRE_DELIVERY_RADIUS - 0.08,
       CAMPFIRE_DELIVERY_RADIUS,
@@ -165,111 +235,98 @@ export class ArenaScene {
     this.deliveryRing.position.y = 0.025;
     this.scene.add(this.deliveryRing);
 
-    // Central Orange Campfire (Stacked Glowing Cubes)
-    this.fireGroup = new THREE.Group();
-    const pitBase = new THREE.Mesh(
-      new THREE.CylinderGeometry(CAMPFIRE_COLLISION_RADIUS * 0.9, CAMPFIRE_COLLISION_RADIUS, 0.28, 12),
-      new THREE.MeshStandardMaterial({ color: 0x333947, roughness: 0.95 }),
+    // 🟠 Central 2.5D Campfire Billboard Standee + flat stone ring
+    const stoneBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(CAMPFIRE_COLLISION_RADIUS * 0.85, CAMPFIRE_COLLISION_RADIUS, 0.14, 12),
+      new THREE.MeshStandardMaterial({ color: 0x2c3342, roughness: 0.98 }),
     );
-    pitBase.position.y = 0.14;
-    pitBase.castShadow = true;
-    pitBase.receiveShadow = true;
-    this.fireGroup.add(pitBase);
+    stoneBase.position.y = 0.07;
+    stoneBase.receiveShadow = true;
+    this.scene.add(stoneBase);
 
-    const flameColors = [0xea580c, 0xf97316, 0xfbbf24];
-    for (let i = 0; i < 3; i++) {
-      const size = 0.88 - i * 0.22;
-      const cube = new THREE.Mesh(
-        new THREE.BoxGeometry(size, size, size),
-        new THREE.MeshStandardMaterial({
-          color: flameColors[i],
-          emissive: flameColors[i],
-          emissiveIntensity: 0.95,
-          roughness: 0.3,
-        }),
-      );
-      cube.position.y = 0.55 + i * 0.42;
-      cube.castShadow = true;
-      this.fireCoreCubes.push(cube);
-      this.fireGroup.add(cube);
-    }
-    this.scene.add(this.fireGroup);
+    this.fireStandee = createBillboardStandee(this.fireFrames[0], 2.15, 2.15, true);
+    this.fireStandee.position.set(0, 0.08, 0);
+    this.scene.add(this.fireStandee);
 
-    // Blue Capsule Player (Bạn)
-    this.playerGroup = new THREE.Group();
-    this.playerBodyMat = new THREE.MeshStandardMaterial({
-      color: 0x2563eb,
-      emissive: 0x1d4ed8,
-      emissiveIntensity: 0.28,
-      roughness: 0.35,
-      metalness: 0.1,
-    });
-    const capsule = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.42, 0.65, 8, 16),
-      this.playerBodyMat,
+    // 🔵 Player 2.5D Standee (Flat 2D Blue Pixel Sprite + Ground Aim Indicator)
+    this.playerRoot = new THREE.Group();
+    this.playerStandee = createBillboardStandee(this.playerTex, 1.75, 1.75, false);
+    this.playerRoot.add(this.playerStandee);
+
+    // Subtle ground shadow/foot disc + flat aim arrow on ground (keeps aim readable in 2.5D!)
+    this.playerAimRing = new THREE.Group();
+    const footRingGeo = new THREE.RingGeometry(0.45, 0.56, 24);
+    footRingGeo.rotateX(-Math.PI / 2);
+    const footRing = new THREE.Mesh(
+      footRingGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0x3b82f6,
+        transparent: true,
+        opacity: 0.55,
+        side: THREE.DoubleSide,
+      }),
     );
-    capsule.position.y = 0.78;
-    capsule.castShadow = true;
-    this.playerGroup.add(capsule);
+    footRing.position.y = 0.03;
+    this.playerAimRing.add(footRing);
 
-    // Cyan Visor Cube showing direction
-    const visor = new THREE.Mesh(
-      new THREE.BoxGeometry(0.28, 0.18, 0.46),
-      new THREE.MeshBasicMaterial({ color: 0x93c5fd }),
+    const arrowGeo = new THREE.CircleGeometry(0.24, 3);
+    arrowGeo.rotateX(-Math.PI / 2);
+    const arrow = new THREE.Mesh(
+      arrowGeo,
+      new THREE.MeshBasicMaterial({ color: 0x93c5fd, side: THREE.DoubleSide }),
     );
-    visor.position.set(0.28, 1.02, 0);
-    this.playerGroup.add(visor);
+    arrow.position.set(0.95, 0.04, 0);
+    this.playerAimRing.add(arrow);
+    this.playerRoot.add(this.playerAimRing);
 
-    // Ground Aim Pointer
-    const aimGeo = new THREE.ConeGeometry(0.2, 0.45, 4);
-    aimGeo.rotateZ(-Math.PI / 2);
-    this.aimIndicatorMesh = new THREE.Mesh(
-      aimGeo,
-      new THREE.MeshBasicMaterial({ color: 0x60a5fa, transparent: true, opacity: 0.8 }),
-    );
-    this.aimIndicatorMesh.position.set(1.2, 0.08, 0);
-    this.playerGroup.add(this.aimIndicatorMesh);
-
-    // Carried Wood Cubes on Player's Back
+    // Carried Soul Wood 2D Icons floating neatly behind/above player
     this.carryStackGroup = new THREE.Group();
-    this.carryStackGroup.position.set(-0.38, 0.65, 0);
-    this.playerGroup.add(this.carryStackGroup);
+    this.playerRoot.add(this.carryStackGroup);
+    this.scene.add(this.playerRoot);
 
-    // Orbiting Fire Cubes Group (for u_1_3)
+    // Orbiting 2D Fire Sprites (u_1_3)
     this.orbitGroup = new THREE.Group();
-    const orb1 = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.42), this.woodMat);
-    orb1.position.set(2.15, 0.65, 0);
-    const orb2 = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.42), this.woodMat);
-    orb2.position.set(-2.15, 0.65, 0);
+    const orb1 = createBillboardStandee(this.woodTex, 0.75, 0.75, true);
+    orb1.position.set(2.15, 0.35, 0);
+    const orb2 = createBillboardStandee(this.woodTex, 0.75, 0.75, true);
+    orb2.position.set(-2.15, 0.35, 0);
     this.orbitGroup.add(orb1, orb2);
     this.orbitGroup.visible = false;
     this.scene.add(this.orbitGroup);
-
-    this.scene.add(this.playerGroup);
   }
 
-  private buildPerimeterCubes(): void {
-    const pillarMat = new THREE.MeshStandardMaterial({ color: 0x1e2636, roughness: 0.95 });
-    const capMat = new THREE.MeshBasicMaterial({ color: 0x4b749f });
+  private build2DPerimeterCutouts(): void {
     const count = 16;
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2;
-      const dist = ARENA_RADIUS + 0.8;
-      const h = i % 2 === 0 ? 2.4 : 1.5;
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.55, h, 0.55), pillarMat);
-      mesh.position.set(Math.cos(a) * dist, h / 2, Math.sin(a) * dist);
-      mesh.castShadow = true;
-      this.scene.add(mesh);
-
-      if (i % 4 === 0) {
-        const lantern = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.32), capMat);
-        lantern.position.set(Math.cos(a) * dist, h + 0.25, Math.sin(a) * dist);
-        this.scene.add(lantern);
-      }
+      const dist = ARENA_RADIUS + 0.85 + (i % 2) * 0.55;
+      const isPost = i % 4 === 0;
+      const standee = createBillboardStandee(
+        isPost ? this.postTex : this.treeTex,
+        isPost ? 1.8 : 2.6,
+        isPost ? 2.7 : 2.9,
+        false,
+      );
+      standee.position.set(Math.cos(a) * dist, 0, Math.sin(a) * dist);
+      this.perimeterBillboards.push(standee);
+      this.scene.add(standee);
     }
   }
 
-  /** Converts viewport mouse coordinates into an aim angle from the player on the ground plane. */
+  /** Aligns a 2D Standee Mesh as a paper-cutout billboard facing the camera. */
+  private alignBillboard(
+    mesh: THREE.Object3D,
+    flipX: 1 | -1 = 1,
+    wobbleZ = 0,
+    scaleY = 1,
+  ): void {
+    mesh.quaternion.copy(this.camera.quaternion);
+    if (wobbleZ !== 0) {
+      mesh.rotateZ(wobbleZ);
+    }
+    mesh.scale.set(flipX, scaleY, 1);
+  }
+
   public computeAimAngleFromMouse(
     clientX: number,
     clientY: number,
@@ -289,7 +346,6 @@ export class ArenaScene {
     return null;
   }
 
-  /** Projects the active Yellow NPC's 3D position onto 2D screen coordinates for the Trade UI. */
   public getNpcScreenCoords(world: GameWorldState): ScreenProjection | null {
     if (!world.activeNpc) return null;
     const v = new THREE.Vector3(world.activeNpc.pos.x, 2.35, world.activeNpc.pos.z);
@@ -312,7 +368,6 @@ export class ArenaScene {
   public update(world: GameWorldState, dt: number): void {
     const t = world.elapsedTime;
 
-    // Update Night Atmosphere Theme if night changed
     if (world.runState.currentNight !== this.currentNightTheme) {
       this.currentNightTheme = world.runState.currentNight;
       const preset = getAtmosphereForNight(world.runState.currentNight);
@@ -321,98 +376,15 @@ export class ArenaScene {
       this.ambientLight.color.setHex(preset.ambientColor);
     }
 
-    // 1. Update Orange Campfire Cubes & Dynamic Light Radius
-    const fireRatio = Math.max(0.05, world.runState.fireLevel / 100);
-    const lightR = getLightRadiusForFire(world.runState.fireLevel);
-    this.lightRadiusRing.scale.set(lightR, 1, lightR);
-
-    const flicker = Math.sin(t * 14) * 1.8 + Math.cos(t * 21) * 1.1;
-    this.fireLight.intensity = 46 * fireRatio + flicker;
-    this.fireLight.distance = lightR * 1.95;
-
-    for (let i = 0; i < this.fireCoreCubes.length; i++) {
-      const cube = this.fireCoreCubes[i];
-      const scale = Math.max(0.25, fireRatio) * (1 + Math.sin(t * 9 + i) * 0.08);
-      cube.scale.set(scale, scale, scale);
-      cube.rotation.y = t * (1.2 + i * 0.6) * (i % 2 === 0 ? 1 : -1);
-      cube.position.y = 0.42 + i * 0.36 * Math.max(0.4, fireRatio);
-    }
-
-    // Highlight delivery ring when player is carrying wood!
-    (this.deliveryRing.material as THREE.MeshBasicMaterial).opacity =
-      world.carryingWoodCount > 0 ? 0.55 + Math.sin(t * 8) * 0.2 : 0.16;
-
-    // 2. Update Blue Capsule Player
-    const frenzy = isEmberFrenzy(world.runState.fireLevel);
-    const bob =
-      world.player.isMoving && world.player.dashTimer <= 0
-        ? Math.abs(Math.sin(t * 15)) * 0.1
-        : 0;
-    this.playerGroup.position.set(world.player.pos.x, bob, world.player.pos.z);
-    this.playerGroup.rotation.y = -world.aimAngle;
-
-    const dashScaleY = world.player.dashTimer > 0 ? 0.82 : 1.0;
-    const dashScaleXZ = world.player.dashTimer > 0 ? 1.18 : 1.0;
-    this.playerGroup.scale.set(dashScaleXZ, dashScaleY, dashScaleXZ);
-
-    // Player material state (Ember Frenzy fiery rim vs I-frame blink vs Normal Blue)
-    if (world.iframeTimer > 0 && Math.floor(t * 20) % 2 === 0) {
-      this.playerBodyMat.color.setHex(0x93c5fd);
-      this.playerBodyMat.emissive.setHex(0xffffff);
-      this.playerBodyMat.emissiveIntensity = 0.7;
-    } else if (frenzy) {
-      this.playerBodyMat.color.setHex(0x3b82f6);
-      this.playerBodyMat.emissive.setHex(0xf97316);
-      this.playerBodyMat.emissiveIntensity = 0.55 + Math.sin(t * 14) * 0.25;
-    } else {
-      this.playerBodyMat.color.setHex(0x2563eb);
-      this.playerBodyMat.emissive.setHex(0x1d4ed8);
-      this.playerBodyMat.emissiveIntensity = 0.28;
-    }
-
-    // Sync Carried Wood Stack on Player's Back (up to 6 visible mini orange cubes)
-    const desiredShownWood = Math.min(6, world.carryingWoodCount);
-    while (this.carryStackGroup.children.length < desiredShownWood) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.28), this.woodMat);
-      m.position.y = this.carryStackGroup.children.length * 0.19;
-      this.carryStackGroup.add(m);
-    }
-    while (this.carryStackGroup.children.length > desiredShownWood) {
-      const last = this.carryStackGroup.children[this.carryStackGroup.children.length - 1];
-      this.carryStackGroup.remove(last);
-    }
-
-    // Orbiting Fire Cubes (u_1_3)
-    const hasOrbit = countUpgrade(world.runState.ownedUpgrades, 'u_1_3') > 0;
-    this.orbitGroup.visible = hasOrbit;
-    if (hasOrbit) {
-      this.orbitGroup.position.set(world.player.pos.x, 0, world.player.pos.z);
-      this.orbitGroup.rotation.y = -world.orbitAngle;
-    }
-
-    // 3. Sync Red Enemies (Capsules & Cubes)
-    this.syncEnemies(world, t);
-
-    // 4. Sync Orange Soul Wood Cubes
-    this.syncWoods(world, t);
-
-    // 5. Sync Yellow NPC Capsule & Yellow Truce Circle
-    this.syncNpc(world, t);
-
-    // 6. Sync Slash Arcs, Dash Fire Trail & Shockwaves
-    this.syncEffects(world, t);
-
-    // 7. Smooth Camera Follow + Screen Shake
+    // Smooth Camera Follow + Screen Shake first so all billboards orient cleanly to camera!
     const targetX = world.player.pos.x * 0.42;
     const targetZ = world.player.pos.z * 0.42;
     const lerp = 1 - Math.exp(-8 * dt);
     this.cameraTarget.x += (targetX - this.cameraTarget.x) * lerp;
     this.cameraTarget.z += (targetZ - this.cameraTarget.z) * lerp;
 
-    const shakeX =
-      world.screenShake > 0 ? Math.sin(t * 57) * world.screenShake * 0.65 : 0;
-    const shakeZ =
-      world.screenShake > 0 ? Math.cos(t * 63) * world.screenShake * 0.65 : 0;
+    const shakeX = world.screenShake > 0 ? Math.sin(t * 57) * world.screenShake * 0.6 : 0;
+    const shakeZ = world.screenShake > 0 ? Math.cos(t * 63) * world.screenShake * 0.6 : 0;
 
     this.camera.position.set(
       this.cameraTarget.x + this.cameraOffset.x + shakeX,
@@ -421,99 +393,162 @@ export class ArenaScene {
     );
     this.camera.lookAt(this.cameraTarget.x + shakeX, 0, this.cameraTarget.z + shakeZ);
 
+    // Keep perimeter 2D cutout props facing camera
+    for (const prop of this.perimeterBillboards) {
+      this.alignBillboard(prop, 1, 0, 1);
+    }
+
+    // 1. Update 2.5D Orange Campfire Billboard & Light Radius
+    const fireRatio = Math.max(0.08, world.runState.fireLevel / 100);
+    const lightR = getLightRadiusForFire(world.runState.fireLevel);
+    this.lightRadiusRing.scale.set(lightR, 1, lightR);
+
+    const frameIdx = Math.floor(t * 9) % this.fireFrames.length;
+    (this.fireStandee.material as THREE.MeshBasicMaterial).map = this.fireFrames[frameIdx];
+    const fireScale = 0.45 + 0.65 * fireRatio;
+    this.alignBillboard(this.fireStandee, 1, 0, fireScale);
+    this.fireStandee.scale.x = fireScale;
+
+    const flicker = Math.sin(t * 14) * 1.8 + Math.cos(t * 21) * 1.1;
+    this.fireLight.intensity = 50 * fireRatio + flicker;
+    this.fireLight.distance = lightR * 2.0;
+
+    (this.deliveryRing.material as THREE.MeshBasicMaterial).opacity =
+      world.carryingWoodCount > 0 ? 0.58 + Math.sin(t * 8) * 0.2 : 0.16;
+
+    // 2. Update 🔵 Blue Player 2D Billboard Standee (Paper-cutout walk wobble & flip!)
+    const frenzy = isEmberFrenzy(world.runState.fireLevel);
+    const walkBob =
+      world.player.isMoving && world.player.dashTimer <= 0
+        ? Math.abs(Math.sin(t * 16)) * 0.12
+        : 0;
+    const walkWobble =
+      world.player.isMoving && world.player.dashTimer <= 0 ? Math.sin(t * 16) * 0.09 : 0;
+
+    this.playerRoot.position.set(world.player.pos.x, 0, world.player.pos.z);
+    this.playerStandee.position.y = walkBob;
+    this.alignBillboard(
+      this.playerStandee,
+      world.player.facingX,
+      walkWobble,
+      world.player.dashTimer > 0 ? 0.85 : 1.0,
+    );
+
+    const pMat = this.playerStandee.material as THREE.MeshStandardMaterial;
+    const blinkWhite = world.iframeTimer > 0 && Math.floor(t * 20) % 2 === 0;
+    pMat.map = blinkWhite ? this.playerFlashTex : this.playerTex;
+    if (frenzy && !blinkWhite) {
+      pMat.emissive.setHex(0xf97316);
+      pMat.emissiveIntensity = 0.45 + Math.sin(t * 14) * 0.2;
+    } else {
+      pMat.emissive.setHex(0x1e3a8a);
+      pMat.emissiveIntensity = 0.22;
+    }
+
+    this.playerAimRing.rotation.y = -world.aimAngle;
+
+    // Carried Soul Wood 2D Pixel Icons floating above/beside player
+    const shownWood = Math.min(5, world.carryingWoodCount);
+    while (this.carryStackGroup.children.length < shownWood) {
+      const icon = createBillboardStandee(this.woodTex, 0.55, 0.55, true);
+      this.carryStackGroup.add(icon);
+    }
+    while (this.carryStackGroup.children.length > shownWood) {
+      const last = this.carryStackGroup.children[this.carryStackGroup.children.length - 1];
+      this.carryStackGroup.remove(last);
+    }
+    for (let i = 0; i < this.carryStackGroup.children.length; i++) {
+      const icon = this.carryStackGroup.children[i];
+      icon.position.set(-world.player.facingX * 0.55, 0.55 + i * 0.28, 0);
+      this.alignBillboard(icon, 1, 0, 1);
+    }
+
+    // Orbiting 2D Fire Sprites (u_1_3)
+    const hasOrbit = countUpgrade(world.runState.ownedUpgrades, 'u_1_3') > 0;
+    this.orbitGroup.visible = hasOrbit;
+    if (hasOrbit) {
+      this.orbitGroup.position.set(world.player.pos.x, 0, world.player.pos.z);
+      this.orbitGroup.rotation.y = -world.orbitAngle;
+      for (const child of this.orbitGroup.children) {
+        child.quaternion.copy(this.camera.quaternion);
+      }
+    }
+
+    // 3. Sync 🔴 Red Enemy 2D Standees
+    this.syncEnemies(world, t);
+
+    // 4. Sync 🟠 Soul Wood 2D Standees
+    this.syncWoods(world, t);
+
+    // 5. Sync 🟡 Yellow NPC 2D Standee + Yellow Truce Ring
+    this.syncNpc(world, t);
+
+    // 6. Sync 2.5D Ground Slash Arcs & Shockwaves
+    this.syncEffects(world, t);
+
     this.renderer.render(this.scene, this.camera);
   }
 
-  private createEnemyGroup(enemy: EnemyEntity): THREE.Group {
-    const group = new THREE.Group();
+  private createEnemyStandee(enemy: EnemyEntity) {
+    const root = new THREE.Group();
+    const size = enemy.kind === 'elite' ? 2.45 : enemy.kind === 'thief' ? 1.25 : 1.55;
+    const standee = createBillboardStandee(this.enemyTexMap[enemy.kind], size, size, false);
+    root.add(standee);
 
-    if (enemy.kind === 'thief') {
-      // Fast Fire-Thief: Tilted Crimson Cube
-      const mat = new THREE.MeshStandardMaterial({
-        color: 0xf43f5e,
-        emissive: 0xbe123c,
-        emissiveIntensity: 0.4,
-        roughness: 0.4,
-      });
-      const body = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.68, 0.68), mat);
-      body.position.y = 0.42;
-      body.castShadow = true;
-      body.name = 'body';
-      group.add(body);
-    } else if (enemy.kind === 'elite') {
-      // Large Red Elite Capsule/Cube with Horns
-      const mat = new THREE.MeshStandardMaterial({
-        color: 0xb91c1c,
-        emissive: 0x7f1d1d,
-        emissiveIntensity: 0.45,
-        roughness: 0.35,
-      });
-      const body = new THREE.Mesh(new THREE.BoxGeometry(1.35, 1.65, 1.35), mat);
-      body.position.y = 0.85;
-      body.castShadow = true;
-      body.name = 'body';
-      group.add(body);
-
-      const hornMat = new THREE.MeshBasicMaterial({ color: 0xfca5a5 });
-      const h1 = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.55, 4), hornMat);
-      h1.position.set(-0.42, 1.85, 0);
-      const h2 = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.55, 4), hornMat);
-      h2.position.set(0.42, 1.85, 0);
-      group.add(h1, h2);
-    } else {
-      // Standard Red Enemy Capsule
-      const mat = new THREE.MeshStandardMaterial({
+    // Subtle red ground marker disc so 2D sprites feel anchored to 3D floor
+    const discGeo = new THREE.CircleGeometry(enemy.radius * 0.85, 16);
+    discGeo.rotateX(-Math.PI / 2);
+    const disc = new THREE.Mesh(
+      discGeo,
+      new THREE.MeshBasicMaterial({
         color: 0xef4444,
-        emissive: 0x991b1b,
-        emissiveIntensity: 0.32,
-        roughness: 0.4,
-      });
-      const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.38, 0.52, 6, 12), mat);
-      body.position.y = 0.68;
-      body.castShadow = true;
-      body.name = 'body';
-      group.add(body);
+        transparent: true,
+        opacity: 0.24,
+        side: THREE.DoubleSide,
+      }),
+    );
+    disc.position.y = 0.02;
+    root.add(disc);
 
-      const eye = new THREE.Mesh(
-        new THREE.BoxGeometry(0.18, 0.14, 0.42),
-        new THREE.MeshBasicMaterial({ color: 0xfef08a }),
-      );
-      eye.position.set(0.25, 0.86, 0);
-      group.add(eye);
-    }
-
-    group.userData.origMat = (group.getObjectByName('body') as THREE.Mesh).material;
-    return group;
+    return { root, standee, kind: enemy.kind };
   }
 
   private syncEnemies(world: GameWorldState, t: number): void {
     const activeIds = new Set<number>();
     for (const enemy of world.enemies) {
       activeIds.add(enemy.id);
-      let group = this.enemyMeshes.get(enemy.id);
-      if (!group) {
-        group = this.createEnemyGroup(enemy);
-        this.enemyMeshes.set(enemy.id, group);
-        this.scene.add(group);
+      let entry = this.enemyGroups.get(enemy.id);
+      if (!entry) {
+        entry = this.createEnemyStandee(enemy);
+        this.enemyGroups.set(enemy.id, entry);
+        this.scene.add(entry.root);
       }
 
-      const hop = Math.abs(Math.sin(t * 10 + enemy.id)) * 0.08;
-      group.position.set(enemy.pos.x, hop, enemy.pos.z);
-
       const target = enemy.kind === 'thief' ? { x: 0, z: 0 } : world.player.pos;
-      group.rotation.y = -Math.atan2(target.z - enemy.pos.z, target.x - enemy.pos.x);
+      const flip: 1 | -1 = target.x >= enemy.pos.x ? 1 : -1;
+      const hop = Math.abs(Math.sin(t * 11 + enemy.id)) * 0.1;
+      const wobble = Math.sin(t * 11 + enemy.id) * 0.08;
 
-      const bodyMesh = group.getObjectByName('body') as THREE.Mesh;
-      if (bodyMesh) {
-        bodyMesh.material =
-          enemy.hitFlashTimer > 0 ? this.hitFlashMat : (group.userData.origMat as THREE.Material);
+      entry.root.position.set(enemy.pos.x, 0, enemy.pos.z);
+      entry.standee.position.y = hop;
+      this.alignBillboard(entry.standee, flip, wobble, 1);
+
+      const mat = entry.standee.material as THREE.MeshStandardMaterial;
+      if (enemy.hitFlashTimer > 0) {
+        mat.map = this.enemyFlashTexMap[entry.kind];
+        mat.emissive.setHex(0xffffff);
+        mat.emissiveIntensity = 0.9;
+      } else {
+        mat.map = this.enemyTexMap[entry.kind];
+        mat.emissive.setHex(0x7f1d1d);
+        mat.emissiveIntensity = 0.28;
       }
     }
 
-    for (const [id, group] of this.enemyMeshes.entries()) {
+    for (const [id, entry] of this.enemyGroups.entries()) {
       if (!activeIds.has(id)) {
-        this.scene.remove(group);
-        this.enemyMeshes.delete(id);
+        this.scene.remove(entry.root);
+        this.enemyGroups.delete(id);
       }
     }
   }
@@ -522,21 +557,20 @@ export class ArenaScene {
     const activeIds = new Set<number>();
     for (const wood of world.woods) {
       activeIds.add(wood.id);
-      let mesh = this.woodMeshes.get(wood.id);
-      if (!mesh) {
-        mesh = new THREE.Mesh(this.woodGeo, this.woodMat);
-        mesh.castShadow = true;
-        this.woodMeshes.set(wood.id, mesh);
-        this.scene.add(mesh);
+      let standee = this.woodStandees.get(wood.id);
+      if (!standee) {
+        standee = createBillboardStandee(this.woodTex, 0.72, 0.72, true);
+        this.woodStandees.set(wood.id, standee);
+        this.scene.add(standee);
       }
-      mesh.position.set(wood.pos.x, 0.28 + Math.sin(t * 5 + wood.id) * 0.08, wood.pos.z);
-      mesh.rotation.y = t * 2.2 + wood.id;
+      standee.position.set(wood.pos.x, 0.12 + Math.sin(t * 5 + wood.id) * 0.08, wood.pos.z);
+      this.alignBillboard(standee, 1, 0, 1);
     }
 
-    for (const [id, mesh] of this.woodMeshes.entries()) {
+    for (const [id, standee] of this.woodStandees.entries()) {
       if (!activeIds.has(id)) {
-        this.scene.remove(mesh);
-        this.woodMeshes.delete(id);
+        this.scene.remove(standee);
+        this.woodStandees.delete(id);
       }
     }
   }
@@ -546,6 +580,7 @@ export class ArenaScene {
       if (this.npcGroup) {
         this.scene.remove(this.npcGroup);
         this.npcGroup = null;
+        this.npcStandee = null;
       }
       if (this.npcLight) {
         this.scene.remove(this.npcLight);
@@ -556,28 +591,12 @@ export class ArenaScene {
 
     if (!this.npcGroup) {
       const group = new THREE.Group();
+      this.npcStandee = createBillboardStandee(this.npcTex, 1.95, 2.15, false);
+      const npcMat = this.npcStandee.material as THREE.MeshStandardMaterial;
+      npcMat.emissive.setHex(0xa16207);
+      npcMat.emissiveIntensity = 0.35;
+      group.add(this.npcStandee);
 
-      // Yellow Capsule NPC
-      const npcMat = new THREE.MeshStandardMaterial({
-        color: 0xfacc15,
-        emissive: 0xca8a04,
-        emissiveIntensity: 0.45,
-        roughness: 0.3,
-      });
-      const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.46, 0.78, 8, 16), npcMat);
-      body.position.y = 0.88;
-      body.castShadow = true;
-      group.add(body);
-
-      // Merchant Hat Cube
-      const hat = new THREE.Mesh(
-        new THREE.BoxGeometry(0.75, 0.22, 0.75),
-        new THREE.MeshStandardMaterial({ color: 0x713f12 }),
-      );
-      hat.position.y = 1.52;
-      group.add(hat);
-
-      // Yellow Truce Circle on Ground
       const r = world.activeNpc.truceRadius;
       const ringGeo = new THREE.RingGeometry(r - 0.14, r, 64);
       ringGeo.rotateX(-Math.PI / 2);
@@ -586,12 +605,11 @@ export class ArenaScene {
         new THREE.MeshBasicMaterial({
           color: 0xfacc15,
           transparent: true,
-          opacity: 0.85,
+          opacity: 0.88,
           side: THREE.DoubleSide,
         }),
       );
       ringMesh.position.y = 0.03;
-      ringMesh.name = 'truceRing';
       group.add(ringMesh);
 
       const discGeo = new THREE.CircleGeometry(r, 64);
@@ -612,11 +630,15 @@ export class ArenaScene {
       this.npcGroup = group;
       this.scene.add(group);
 
-      this.npcLight = new THREE.PointLight(0xfde047, 16, 8, 1.5);
+      this.npcLight = new THREE.PointLight(0xfde047, 15, 8, 1.5);
       this.scene.add(this.npcLight);
     }
 
     this.npcGroup.position.set(world.activeNpc.pos.x, 0, world.activeNpc.pos.z);
+    if (this.npcStandee) {
+      const flip: 1 | -1 = world.player.pos.x >= world.activeNpc.pos.x ? 1 : -1;
+      this.alignBillboard(this.npcStandee, flip, Math.sin(t * 4) * 0.03, 1);
+    }
     if (this.npcLight) {
       this.npcLight.position.set(world.activeNpc.pos.x, 2.2, world.activeNpc.pos.z);
     }
@@ -630,7 +652,7 @@ export class ArenaScene {
   }
 
   private syncEffects(world: GameWorldState, t: number): void {
-    // 1. Fan Slash Arcs
+    // 1. Flat 2.5D Fan Slash Arcs
     const slashIds = new Set<number>();
     for (const s of world.slashes) {
       slashIds.add(s.id);
@@ -641,14 +663,14 @@ export class ArenaScene {
         const mat = new THREE.MeshBasicMaterial({
           color: s.isFrenzy ? 0xf97316 : 0x60a5fa,
           transparent: true,
-          opacity: 0.75,
+          opacity: 0.78,
           side: THREE.DoubleSide,
         });
         mesh = new THREE.Mesh(geo, mat);
         this.slashMeshes.set(s.id, mesh);
         this.scene.add(mesh);
       }
-      mesh.position.set(world.player.pos.x, 0.35, world.player.pos.z);
+      mesh.position.set(world.player.pos.x, 0.08, world.player.pos.z);
       mesh.rotation.y = -s.angle;
       (mesh.material as THREE.MeshBasicMaterial).opacity = (s.timer / s.maxTimer) * 0.78;
     }
@@ -661,7 +683,7 @@ export class ArenaScene {
       }
     }
 
-    // 2. Shockwaves (Golden NPC Wave & Campfire Refuel Wave)
+    // 2. Shockwaves
     const waveIds = new Set<number>();
     for (const w of world.shockwaves) {
       waveIds.add(w.id);
@@ -676,7 +698,7 @@ export class ArenaScene {
           side: THREE.DoubleSide,
         });
         mesh = new THREE.Mesh(geo, mat);
-        mesh.position.set(w.pos.x, 0.06, w.pos.z);
+        mesh.position.set(w.pos.x, 0.05, w.pos.z);
         this.shockwaveMeshes.set(w.id, mesh);
         this.scene.add(mesh);
       }
@@ -694,25 +716,26 @@ export class ArenaScene {
       }
     }
 
-    // 3. Dash Fire Trail Cubes (u_0_2)
+    // 3. Dash Fire 2D Standees (u_0_2)
     const trailIds = new Set<number>();
     for (const node of world.dashTrailNodes) {
       trailIds.add(node.id);
-      let mesh = this.trailMeshes.get(node.id);
-      if (!mesh) {
-        mesh = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.18, 0.55), this.woodMat);
-        mesh.position.set(node.pos.x, 0.1, node.pos.z);
-        this.trailMeshes.set(node.id, mesh);
-        this.scene.add(mesh);
+      let standee = this.trailStandees.get(node.id);
+      if (!standee) {
+        standee = createBillboardStandee(this.fireFrames[0], 0.95, 0.95, true);
+        standee.position.set(node.pos.x, 0.02, node.pos.z);
+        this.trailStandees.set(node.id, standee);
+        this.scene.add(standee);
       }
       const s = Math.min(1, node.timer / 0.6) * (0.85 + Math.sin(t * 16 + node.id) * 0.15);
-      mesh.scale.set(s, s, s);
+      this.alignBillboard(standee, 1, 0, s);
+      standee.scale.x = s;
     }
-    for (const [id, mesh] of this.trailMeshes.entries()) {
+    for (const [id, standee] of this.trailStandees.entries()) {
       if (!trailIds.has(id)) {
-        this.scene.remove(mesh);
-        mesh.geometry.dispose();
-        this.trailMeshes.delete(id);
+        this.scene.remove(standee);
+        standee.geometry.dispose();
+        this.trailStandees.delete(id);
       }
     }
   }
@@ -727,9 +750,17 @@ export class ArenaScene {
 
   public dispose(): void {
     this.groundTexture.dispose();
-    this.woodGeo.dispose();
-    this.woodMat.dispose();
-    this.hitFlashMat.dispose();
+    this.playerTex.dispose();
+    this.playerFlashTex.dispose();
+    this.npcTex.dispose();
+    this.woodTex.dispose();
+    this.treeTex.dispose();
+    this.postTex.dispose();
+    for (const f of this.fireFrames) f.dispose();
+    for (const k of Object.keys(this.enemyTexMap) as EnemyKind[]) {
+      this.enemyTexMap[k].dispose();
+      this.enemyFlashTexMap[k].dispose();
+    }
     this.renderer.dispose();
   }
 }

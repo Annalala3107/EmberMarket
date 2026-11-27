@@ -56,13 +56,13 @@ export class HudOverlay {
     this.root.innerHTML = `
       <div class="hud-top">
         <div class="hud-badge">
-          <div class="hud-title">Chợ Đêm Ranh Giới — Bản Trực Quan Graybox</div>
+          <div class="hud-title">Chợ Đêm Ranh Giới — 2.5D Pixel Billboard</div>
           <div class="hud-subtitle" data-night-label>Đêm 1 • Sương Mù Xanh</div>
           <div class="legend-row">
-            <span><i class="dot dot--blue"></i>Bạn (Xanh lam)</span>
-            <span><i class="dot dot--red"></i>Quái (Đỏ)</span>
-            <span><i class="dot dot--orange"></i>Lửa & Củi (Cam)</span>
-            <span><i class="dot dot--yellow"></i>NPC (Vàng)</span>
+            <span><i class="dot dot--blue"></i>Bạn (Sprite Xanh)</span>
+            <span><i class="dot dot--red"></i>Quái (Sprite Đỏ)</span>
+            <span><i class="dot dot--orange"></i>Lửa &amp; Củi (Cam)</span>
+            <span><i class="dot dot--yellow"></i>NPC (Sprite Vàng)</span>
           </div>
         </div>
 
