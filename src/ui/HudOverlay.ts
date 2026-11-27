@@ -378,38 +378,48 @@ export class HudOverlay {
     // Floating NPC Trade Card + Offscreen Indicator
     if (world.activeNpc && npcScreen && world.phase === 'COMBAT') {
       const { offer, timer, playerInside } = world.activeNpc;
-      this.npcPopupEl.style.display = 'block';
-      this.npcPopupEl.style.left = `${npcScreen.x}px`;
-      this.npcPopupEl.style.top = `${npcScreen.y}px`;
 
-      this.npcNameEl.textContent = `🟡 ${offer.npcName}`;
-      this.npcTimerEl.textContent = `⏳ ${timer.toFixed(1)}s`;
-      this.npcEquationEl.textContent = `[🔥 -${offer.fireCost}% Lửa] ➔ [${offer.icon} ${offer.name}]`;
-      this.npcDescEl.textContent = offer.shortDesc;
+      if (npcScreen.inViewport || playerInside) {
+        this.npcPopupEl.style.display = 'block';
+        this.npcPopupEl.style.left = `${npcScreen.x}px`;
+        this.npcPopupEl.style.top = `${npcScreen.y}px`;
 
-      if (playerInside) {
-        this.npcHintEl.textContent = '🛡️ Đang trong Vòng Đình Chiến (An toàn khỏi quái!)';
-        this.npcActionsEl.style.display = 'flex';
-        this.buyBtnEl.textContent = `[1] Mua: -${offer.fireCost}% Lửa`;
-        this.bargainBtnEl.textContent = `[2] Mặc cả: ${offer.bargainText}`;
+        this.npcNameEl.textContent = `🟡 ${offer.npcName}`;
+        this.npcTimerEl.textContent = `⏳ ${timer.toFixed(1)}s`;
+        this.npcEquationEl.textContent = `[🔥 -${offer.fireCost}% Lửa] ➔ [${offer.icon} ${offer.name}]`;
+        this.npcDescEl.textContent = offer.shortDesc;
+
+        if (playerInside) {
+          this.npcHintEl.textContent = '🛡️ Đang trong Vòng Đình Chiến (An toàn khỏi quái!)';
+          this.npcActionsEl.style.display = 'flex';
+          this.buyBtnEl.textContent = `[1] Mua: -${offer.fireCost}% Lửa`;
+          this.bargainBtnEl.textContent = `[2] Mặc cả: ${offer.bargainText}`;
+        } else {
+          this.npcHintEl.textContent = '👉 Bước vào vòng tròn VÀNG để giao dịch!';
+          this.npcActionsEl.style.display = 'none';
+        }
+        this.offscreenArrowEl.style.display = 'none';
       } else {
-        this.npcHintEl.textContent = '👉 Bước vào vòng tròn VÀNG để giao dịch!';
-        this.npcActionsEl.style.display = 'none';
-      }
-
-      if (!npcScreen.inViewport) {
+        this.npcPopupEl.style.display = 'none';
         const cx = window.innerWidth / 2;
         const cy = window.innerHeight / 2;
-        const rX = window.innerWidth * 0.42;
-        const rY = window.innerHeight * 0.38;
+        const rX = window.innerWidth * 0.41;
+        const rY = window.innerHeight * 0.37;
         const ax = cx + Math.cos(npcScreen.edgeAngle) * rX;
         const ay = cy + Math.sin(npcScreen.edgeAngle) * rY;
+        const deg = (npcScreen.edgeAngle * 180) / Math.PI;
+        const dirGlyph =
+          deg >= -45 && deg < 45
+            ? '➡'
+            : deg >= 45 && deg < 135
+              ? '⬇'
+              : deg >= -135 && deg < -45
+                ? '⬆'
+                : '⬅';
         this.offscreenArrowEl.style.display = 'block';
         this.offscreenArrowEl.style.left = `${ax}px`;
         this.offscreenArrowEl.style.top = `${ay}px`;
-        this.offscreenArrowEl.textContent = `🟡 ${offer.npcName} ➔`;
-      } else {
-        this.offscreenArrowEl.style.display = 'none';
+        this.offscreenArrowEl.textContent = `${dirGlyph} 🟡 ${offer.npcName} (${timer.toFixed(0)}s)`;
       }
     } else {
       this.npcPopupEl.style.display = 'none';

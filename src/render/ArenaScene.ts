@@ -396,8 +396,8 @@ export class ArenaScene {
     const edgeAngle = Math.atan2(rawY - height / 2, rawX - width / 2);
 
     return {
-      x: Math.max(60, Math.min(width - 60, rawX)),
-      y: Math.max(60, Math.min(height - 60, rawY)),
+      x: Math.max(160, Math.min(width - 160, rawX)),
+      y: Math.max(185, Math.min(height - 75, rawY)),
       inViewport,
       edgeAngle,
     };
