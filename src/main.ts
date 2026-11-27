@@ -1,5 +1,5 @@
 import './style.css';
-import type { TradeChoice, Vec2 } from './core/types.ts';
+import type { EndlessLoadout, TradeChoice, Vec2 } from './core/types.ts';
 import { getSoloUpgrades } from './core/upgrades.ts';
 import {
   chooseNight6SoloUpgrade,
@@ -10,6 +10,7 @@ import {
   jumpToNight,
   openNight6SoloChoice,
   resolveNpcTrade,
+  resolvePendingRecycleChoice,
   sellFinalFireToBoss,
   signNight6Contract,
   skipNightReceipt,
@@ -20,6 +21,7 @@ import {
   tryPlayerDash,
 } from './core/world.ts';
 import { ArenaScene } from './render/ArenaScene.ts';
+import { GamepadPoller } from './ui/gamepad.ts';
 import { HudOverlay } from './ui/HudOverlay.ts';
 
 function bootstrap(): void {
@@ -30,6 +32,7 @@ function bootstrap(): void {
 
   let world = createInitialWorld();
   const arenaScene = new ArenaScene(app);
+  const gamepad = new GamepadPoller();
 
   let mouseClientX = window.innerWidth * 0.6;
   let mouseClientY = window.innerHeight * 0.5;
@@ -38,7 +41,7 @@ function bootstrap(): void {
 
   const pressedKeys = new Set<string>();
 
-  const readMoveInput = (): Vec2 => {
+  const readKeyboardMoveInput = (): Vec2 => {
     const left = pressedKeys.has('KeyA') || pressedKeys.has('ArrowLeft') ? 1 : 0;
     const right = pressedKeys.has('KeyD') || pressedKeys.has('ArrowRight') ? 1 : 0;
     const up = pressedKeys.has('KeyW') || pressedKeys.has('ArrowUp') ? 1 : 0;
@@ -56,14 +59,20 @@ function bootstrap(): void {
     world = createInitialWorld();
   };
 
+  const startEndlessRun = (loadout: EndlessLoadout): void => {
+    world = createInitialWorld({ isEndless: true, loadout });
+  };
+
   const hud = new HudOverlay(app, {
     onTradeChoice: handleTrade,
     onSkipReceipt: () => skipNightReceipt(world),
     onSignContract: (npcId) => signNight6Contract(world, npcId),
     onOpenSoloChoice: () => openNight6SoloChoice(world),
     onChooseSoloUpgrade: (upgradeId) => chooseNight6SoloUpgrade(world, upgradeId),
+    onChooseRecycleUpgrade: (upgradeId) => resolvePendingRecycleChoice(world, upgradeId),
     onSellFinalFireToBoss: () => sellFinalFireToBoss(world),
     onActivateUltimate: () => tryActivateUltimate(world),
+    onStartEndlessRun: startEndlessRun,
     onJumpNight: (night) => jumpToNight(world, night),
     onSpawnNpc: (npcId) => {
       if (world.activeNpc) {
@@ -93,6 +102,9 @@ function bootstrap(): void {
     onAddFireSold: (amount) => {
       world.runState.totalFireSold += amount;
     },
+    onUnlockAllMeta: () => {
+      // Meta already updated in storage by HudOverlay
+    },
     onRestart: restartRun,
   });
 
@@ -106,10 +118,18 @@ function bootstrap(): void {
       return;
     }
 
+    if (event.code === 'Tab') {
+      event.preventDefault();
+      hud.toggleCodexModal();
+      return;
+    }
+
     if (event.code === 'KeyR') {
       restartRun();
       return;
     }
+
+    if (hud.isBlockingModalOpen()) return;
 
     if (world.phase === 'NIGHT_RECEIPT' && event.code === 'Space') {
       event.preventDefault();
@@ -130,13 +150,17 @@ function bootstrap(): void {
         return;
       } else {
         const cands = world.contractState.candidates;
+        const soloDigit = `Digit${cands.length + 1}`;
         if (event.code === 'Digit1' && cands[0]) {
           signNight6Contract(world, cands[0].npcId);
           return;
         } else if (event.code === 'Digit2' && cands[1]) {
           signNight6Contract(world, cands[1].npcId);
           return;
-        } else if (event.code === 'Digit3') {
+        } else if (event.code === 'Digit3' && cands[2]) {
+          signNight6Contract(world, cands[2].npcId);
+          return;
+        } else if (event.code === soloDigit) {
           openNight6SoloChoice(world);
           return;
         }
@@ -144,14 +168,14 @@ function bootstrap(): void {
     }
 
     if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') {
-      tryPlayerDash(world, readMoveInput());
+      tryPlayerDash(world, readKeyboardMoveInput());
     } else if (event.code === 'KeyE') {
       tryActivateUltimate(world);
     } else if (event.code === 'Space') {
       if (world.runState.activeUltimateId) {
         tryActivateUltimate(world);
       } else {
-        tryPlayerDash(world, readMoveInput());
+        tryPlayerDash(world, readKeyboardMoveInput());
       }
     } else if (event.code === 'KeyF') {
       sellFinalFireToBoss(world);
@@ -210,20 +234,35 @@ function bootstrap(): void {
     const rawDt = (now - lastTime) / 1000;
     lastTime = now;
 
+    const gp = gamepad.poll();
+    const kbMove = readKeyboardMoveInput();
+    const move: Vec2 =
+      Math.hypot(gp.move.x, gp.move.z) > 0.1 ? gp.move : kbMove;
+
+    if (!hud.isBlockingModalOpen()) {
+      if (gp.dashJustPressed) tryPlayerDash(world, move);
+      if (gp.ultimateJustPressed) tryActivateUltimate(world);
+      if (gp.quitBossJustPressed) sellFinalFireToBoss(world);
+      if (gp.tradeChoiceJustPressed) handleTrade(gp.tradeChoiceJustPressed);
+    }
+
     const aimAngle =
+      gp.aimAngle ??
       arenaScene.computeAimAngleFromMouse(mouseClientX, mouseClientY, world.player.pos) ??
       world.aimAngle;
 
-    stepWorld(
-      world,
-      {
-        move: readMoveInput(),
-        aimAngle,
-        attackPressed: mouseHeld || singleAttackQueued,
-        autoAttack: true,
-      },
-      rawDt,
-    );
+    if (!hud.isBlockingModalOpen()) {
+      stepWorld(
+        world,
+        {
+          move,
+          aimAngle,
+          attackPressed: mouseHeld || singleAttackQueued || gp.attackHeld,
+          autoAttack: true,
+        },
+        rawDt,
+      );
+    }
     singleAttackQueued = false;
 
     arenaScene.update(world, Math.min(rawDt, 0.05));
@@ -231,6 +270,7 @@ function bootstrap(): void {
       world,
       arenaScene.getNpcScreenCoords(world),
       arenaScene.getBarkScreenCoords(world),
+      gp.connected,
     );
 
     rafId = requestAnimationFrame(tick);

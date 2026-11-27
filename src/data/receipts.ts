@@ -31,6 +31,26 @@ export const NPC_BARKS: Record<string, Record<BarkEvent, string[]>> = {
     BARGAIN: ['Cắt bớt đường lui rồi đấy.', 'Cái kéo không nói dối đâu.', 'Rồi ngươi sẽ trả giá...'],
     LEAVE: ['Đứng lại nào...', 'Chạy nhanh thế cháu!', 'Bóng đêm vẫn đợi ngươi.'],
   },
+  npc_gambler: {
+    BUY: ['Tố tất nào bạn hiền!', 'Vận may đang mỉm cười!', 'Lật bài thôi!'],
+    BARGAIN: ['Càng liều càng phê!', 'Đỏ đen mới vui chứ!', 'Chấp nhận rủi ro nhé!'],
+    LEAVE: ['Sợ thua rồi à?', 'Nhát gan quá đi!', 'Bàn cược lúc nào cũng mở!'],
+  },
+  npc_notary: {
+    BUY: ['Đã đóng dấu giáp lai!', 'Hợp lệ theo Điều 404!', 'Lưu hồ sơ xong!'],
+    BARGAIN: ['Ghi thêm phụ lục rủi ro!', 'Ký bằng máu là chuẩn nhất.', 'Không khiếu nại về sau nhé!'],
+    LEAVE: ['Thiếu chữ ký rồi!', 'Hẹn gặp ở tòa án âm phủ!', 'Tự chịu trách nhiệm nhé!'],
+  },
+  npc_soul: {
+    BUY: ['Cảm ơn hơi ấm này...', 'Ánh sáng sẽ dẫn lối bạn.', 'Mong bạn sớm tự do...'],
+    BARGAIN: ['Chúng tôi vẫn ở bên bạn...', 'Một chút đánh đổi nhẹ thôi.', 'Hãy cẩn thận phía trước...'],
+    LEAVE: ['Chúc bạn bình an...', 'Đừng để lửa tắt nhé...', 'Chúng tôi sẽ quay lại...'],
+  },
+  npc_crow: {
+    BUY: ['Quác! Hàng ngon đấy!', 'Thanh lý gọn lẹ!', 'Kinh doanh phát đạt!'],
+    BARGAIN: ['Quác! Món hời đầy gai!', 'Đừng trách lũ quạ nhé!', 'Lãi suất tăng nhẹ thôi!'],
+    LEAVE: ['Quác! Bỏ lỡ mối thơm!', 'Hàng phế liệu quý lắm đấy!', 'Đợi đấy, ta sẽ quay lại!'],
+  },
   solo: {
     BUY: ['Tự lực cánh sinh!', 'Ngọn lửa đáp lời ngươi.', 'Không cần ai ban ơn!'],
     BARGAIN: ['Đốt hết giới hạn!', 'Khô máu tới cùng!', 'Đừng hối hận nhé!'],

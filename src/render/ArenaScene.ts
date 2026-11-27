@@ -5,7 +5,14 @@ import {
   CAMPFIRE_DELIVERY_RADIUS,
   CONTRACT_RING_INTERACT_RADIUS,
 } from '../core/constants.ts';
-import type { EnemyEntity, EnemyKind, GameWorldState, PartnerNpcId, Vec2 } from '../core/types.ts';
+import type {
+  EnemyEntity,
+  EnemyKind,
+  GameWorldState,
+  PartnerNpcId,
+  TraderNpcId,
+  Vec2,
+} from '../core/types.ts';
 import { countUpgrade } from '../core/upgrades.ts';
 import { getLightRadiusForFire, isEmberFrenzy } from '../core/world.ts';
 import { getAtmosphereForNight } from '../data/atmosphere.ts';
@@ -13,18 +20,23 @@ import {
   createAshNpcSprite,
   createBossInspectorSprite,
   createCampfireFrames,
+  createCrowNpcSprite,
   createDeadTreeSprite,
   createEliteSprite,
+  createGamblerNpcSprite,
   createGroundTexture,
   createGruntSprite,
   createLanternPostSprite,
   createMeteorSprite,
+  createNotaryNpcSprite,
   createPlayerSprite,
   createProjectileSprite,
   createRangedSprite,
   createShadowNpcSprite,
   createSoloNpcSprite,
+  createSoulNpcSprite,
   createSoulWoodSprite,
+  createStealthSprite,
   createThiefSprite,
 } from './spriteGenerator.ts';
 
@@ -90,7 +102,9 @@ export class ArenaScene {
   private readonly playerFlashTex: THREE.CanvasTexture;
   private readonly enemyTexMap: Record<EnemyKind, THREE.CanvasTexture>;
   private readonly enemyFlashTexMap: Record<EnemyKind, THREE.CanvasTexture>;
-  private readonly npcTexMap: Record<'solo' | 'npc_ash' | 'npc_shadow', THREE.CanvasTexture>;
+  private readonly npcTexMap: Record<TraderNpcId, THREE.CanvasTexture>;
+  private companionStandee: THREE.Mesh | null = null;
+  private currentCompanionKind: PartnerNpcId | null = null;
   private readonly bossP1Tex: THREE.CanvasTexture;
   private readonly bossP2Tex: THREE.CanvasTexture;
   private readonly bossFlashTex: THREE.CanvasTexture;
@@ -198,17 +212,23 @@ export class ArenaScene {
       thief: createThiefSprite(false),
       ranged: createRangedSprite(false),
       elite: createEliteSprite(false),
+      stealth: createStealthSprite(false),
     };
     this.enemyFlashTexMap = {
       grunt: createGruntSprite(true),
       thief: createThiefSprite(true),
       ranged: createRangedSprite(true),
       elite: createEliteSprite(true),
+      stealth: createStealthSprite(true),
     };
     this.npcTexMap = {
       solo: createSoloNpcSprite(),
       npc_ash: createAshNpcSprite(),
       npc_shadow: createShadowNpcSprite(),
+      npc_gambler: createGamblerNpcSprite(),
+      npc_notary: createNotaryNpcSprite(),
+      npc_soul: createSoulNpcSprite(),
+      npc_crow: createCrowNpcSprite(),
     };
     this.bossP1Tex = createBossInspectorSprite(false, false);
     this.bossP2Tex = createBossInspectorSprite(false, true);
@@ -444,8 +464,11 @@ export class ArenaScene {
   public update(world: GameWorldState, dt: number): void {
     const t = world.elapsedTime;
 
-    // Noir filter for Ending 9 (Nghỉ Việc Ngang)
-    const isNoir = Boolean(world.phase === 'ENDING' && world.endingResult?.isNoir);
+    // Noir filter for Ending 9 (Nghỉ Việc Ngang) or Noir Starting Weapon in Endless
+    const isNoir = Boolean(
+      (world.phase === 'ENDING' && world.endingResult?.isNoir) ||
+        world.runState.endlessLoadout.startingWeaponId === 'weapon_noir_frenzy',
+    );
     this.renderer.domElement.classList.toggle('is-noir-canvas', isNoir);
 
     if (world.runState.currentNight !== this.currentNightTheme) {
@@ -502,7 +525,12 @@ export class ArenaScene {
     this.fireStandee.visible = !fireGone;
     const fireRatio = fireGone ? 0.02 : Math.max(0.08, world.runState.fireLevel / 100);
     const lanternCount = countUpgrade(world.runState.ownedUpgrades, 'u_0_3');
-    const lightR = getLightRadiusForFire(world.runState.fireLevel, lanternCount);
+    const lightR = getLightRadiusForFire(
+      world.runState.fireLevel,
+      lanternCount,
+      world.lightRadiusPenalty,
+      world.salvationLightTimer,
+    );
     this.lightRadiusRing.scale.set(lightR, 1, lightR);
 
     const frameIdx = Math.floor(t * 9) % this.fireFrames.length;
@@ -584,6 +612,7 @@ export class ArenaScene {
     this.syncEnemies(world, t);
     this.syncBoss(world, t);
     this.syncNight6Contract(world, t);
+    this.syncCompanion(world, t);
     this.syncProjectiles(world, t);
     this.syncWoods(world, t);
     this.syncNpc(world, t);
@@ -645,6 +674,13 @@ export class ArenaScene {
       this.alignBillboard(entry.standee, flip, wobble, 1);
 
       const mat = entry.standee.material as THREE.MeshStandardMaterial;
+      if (enemy.kind === 'stealth') {
+        mat.transparent = true;
+        mat.opacity = 0.25 + Math.abs(Math.sin(enemy.stealthPhase)) * 0.65;
+      } else {
+        mat.transparent = false;
+        mat.opacity = 1;
+      }
       if (enemy.hitFlashTimer > 0) {
         mat.map = this.enemyFlashTexMap[entry.kind];
         mat.emissive.setHex(0xffffff);
@@ -798,6 +834,40 @@ export class ArenaScene {
     } else if (this.bossTelegraphMesh) {
       this.bossTelegraphMesh.visible = false;
     }
+  }
+
+  private syncCompanion(world: GameWorldState, t: number): void {
+    const comp = world.runState.isEndless ? world.runState.endlessLoadout.companionNpcId : null;
+    if (!comp) {
+      if (this.companionStandee) {
+        this.disposeObjectGroup(this.companionStandee);
+        this.companionStandee = null;
+        this.currentCompanionKind = null;
+      }
+      return;
+    }
+
+    if (this.companionStandee && this.currentCompanionKind !== comp) {
+      this.disposeObjectGroup(this.companionStandee);
+      this.companionStandee = null;
+    }
+
+    if (!this.companionStandee) {
+      this.currentCompanionKind = comp;
+      this.companionStandee = createBillboardStandee(this.npcTexMap[comp], 1.35, 1.45, false);
+      const mat = this.companionStandee.material as THREE.MeshStandardMaterial;
+      mat.emissive.setHex(0xfacc15);
+      mat.emissiveIntensity = 0.35;
+      this.scene.add(this.companionStandee);
+    }
+
+    this.companionStandee.position.set(
+      world.companionPos.x,
+      0.15 + Math.sin(t * 6) * 0.08,
+      world.companionPos.z,
+    );
+    const flip: 1 | -1 = world.player.pos.x >= world.companionPos.x ? 1 : -1;
+    this.alignBillboard(this.companionStandee, flip, Math.sin(t * 5) * 0.05, 1);
   }
 
   private syncNight6Contract(world: GameWorldState, t: number): void {
@@ -1215,7 +1285,7 @@ export class ArenaScene {
     this.treeTex.dispose();
     this.postTex.dispose();
     for (const f of this.fireFrames) f.dispose();
-    for (const k of Object.keys(this.npcTexMap) as Array<'solo' | 'npc_ash' | 'npc_shadow'>) {
+    for (const k of Object.keys(this.npcTexMap) as TraderNpcId[]) {
       this.npcTexMap[k].dispose();
     }
     for (const k of Object.keys(this.enemyTexMap) as EnemyKind[]) {

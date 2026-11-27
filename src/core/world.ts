@@ -40,34 +40,64 @@ import {
   stepPlayerMovement,
   triggerDash,
 } from './movement.ts';
-import { recordCompletedEnding, type StorageBackend } from './persistence.ts';
+import {
+  loadMetaProgression,
+  recordCompletedEnding,
+  recordDiscoveredUpgrade,
+  recordEndlessNightProgress,
+  type StorageBackend,
+} from './persistence.ts';
 import type {
+  BargainPenaltyKind,
   ContractCandidate,
+  EndlessLoadout,
   EnemyEntity,
   EnemyKind,
   GameWorldState,
   PartnerNpcId,
   TradeChoice,
+  TraderNpcId,
   UltimateId,
   Vec2,
   WorldInput,
 } from './types.ts';
-import { countUpgrade, getSoloUpgrades, getUpgradeById, pickUpgradeOffer } from './upgrades.ts';
+import {
+  countUpgrade,
+  getSoloUpgrades,
+  getUpgradeById,
+  pickThreeOtherNpcUpgrades,
+  pickUpgradeOffer,
+} from './upgrades.ts';
 
 export function isEmberFrenzy(fireLevel: number): boolean {
   return fireLevel > 0 && fireLevel < EMBER_FRENZY_THRESHOLD;
 }
 
-export function getLightRadiusForFire(fireLevel: number, lanternCount = 0): number {
-  const ratio = Math.max(0, Math.min(1, fireLevel / 100));
+export function getLightRadiusForFire(
+  fireLevel: number,
+  lanternCount = 0,
+  lightRadiusPenalty = 0,
+  salvationLightTimer = 0,
+): number {
+  const effectiveFire = salvationLightTimer > 0 ? 100 : fireLevel;
+  const ratio = Math.max(0, Math.min(1, effectiveFire / 100));
   const base = 4.2 + ratio * 9.8;
-  return base * (1 + lanternCount * 0.3);
+  const penMult = Math.max(0.45, 1 - lightRadiusPenalty);
+  return base * (1 + lanternCount * 0.3) * penMult;
 }
 
-export function createInitialWorld(): GameWorldState {
+export function createInitialWorld(options?: {
+  isEndless?: boolean;
+  loadout?: EndlessLoadout;
+}): GameWorldState {
+  const runState = createInitialRunState(options);
+  const comp = runState.endlessLoadout.companionNpcId;
+  const isNoirBag = runState.endlessLoadout.startingWeaponId === 'weapon_unstable_bag';
+  const fireDrainMultiplier = isNoirBag ? 1.2 : 1.0;
+
   const world: GameWorldState = {
     phase: 'COMBAT',
-    runState: createInitialRunState(),
+    runState,
     player: createInitialPlayerBody(),
     enemies: [],
     projectiles: [],
@@ -92,15 +122,18 @@ export function createInitialWorld(): GameWorldState {
     nightKillsCount: 0,
     receiptState: null,
     contractState: null,
+    pendingRecycleChoices: null,
     boss: null,
     canSellFinalFire: false,
     endingResult: null,
     enemySpawnTimer: 1.2,
     npcSpawnTimer: 8.0,
     enemySpeedMultiplier: 1.0,
-    fireDrainMultiplier: 1.0,
+    tempEnemyHasteTimer: 0,
+    fireDrainMultiplier,
     playerSpeedPenalty: 0,
     dashCooldownBonus: 0,
+    dashSpeedMultiplier: 1.0,
     smallWoodPenaltyCount: 0,
     woodBlockTimer: 0,
     willpowerCooldown: 0,
@@ -110,7 +143,37 @@ export function createInitialWorld(): GameWorldState {
       rangeMult: 1.0,
       damageMult: 1.0,
       enemySpeedMult: 1.0,
+      playerSpeedMult: 1.0,
+      noDash: false,
     },
+    gamblerDmgBoostTimer: 0,
+    gamblerSpeedBoostTimer: 0,
+    gamblerBrickCount: 0,
+    gamblerJackpotCount: 0,
+    hideHpBar: false,
+    doubleNextWave: false,
+    enemyDodgeChance: 0,
+    nextHitDoubleRisk: false,
+    lightRadiusPenalty: 0,
+    enemyAttackSpeedMult: 1.0,
+    bloodPenBonusDmg: 0,
+    noKnockback: false,
+    baseDamagePenalty: 0,
+    soulShieldCooldown: 0,
+    soulShieldReady: false,
+    salvationLightTimer: 0,
+    crowFlockTimer: 0,
+    crowFlockTickTimer: 0,
+    crowTalonStacks: 0,
+    vultureBuffStacks: 0,
+    vultureBuffTimer: 0,
+    extraDamageRiskChance: 0,
+    skipNextReceiptFlag: false,
+    companionPos: comp === 'npc_ash' || comp === 'npc_shadow' || comp === 'npc_soul' ? { x: 1.8, z: -1.4 } : { x: -1.4, z: 3.5 },
+    companionActionTimer: comp === 'npc_ash' ? 6.0 : comp === 'npc_shadow' ? 8.0 : comp === 'npc_gambler' ? 10.0 : 2.5,
+    companionAtkBoostTimer: 0,
+    companionShieldCooldown: 0,
+    companionShieldReady: comp === 'npc_soul',
     orbitAngle: 0,
     orbitHitCooldowns: {},
     dashTrailNodes: [],
@@ -118,7 +181,9 @@ export function createInitialWorld(): GameWorldState {
     godMode: false,
     isGameOver: false,
     gameOverReason: null,
-    bannerText: 'Đêm 1 (Sương Mù Xanh): Bảo vệ Lửa Cam • Đánh Quái Đỏ • Giao dịch NPC Vàng!',
+    bannerText: runState.isEndless
+      ? `♾️ CHẾ ĐỘ BẤT TẬN — Đêm 1! Stack đồ không giới hạn & Đánh Boss mỗi 8 đêm.`
+      : 'Đêm 1 (Sương Mù Xanh): Bảo vệ Lửa Cam • Đánh Quái Đỏ • Giao dịch NPC Vàng!',
     bannerTimer: 5.0,
     nextEntityId: 1,
   };
@@ -149,22 +214,27 @@ export function spawnEnemy(
     z: Math.sin(spawnAngle) * spawnDist,
   };
 
-  let hp = 45 + (world.runState.currentNight - 1) * 10;
+  const nightScale = world.runState.currentNight - 1;
+  let hp = 45 + nightScale * 10;
   let speed = 2.65;
   let radius = 0.52;
   let attackTimer = 2.0;
 
   if (kind === 'thief') {
-    hp = 30 + (world.runState.currentNight - 1) * 6;
+    hp = 30 + nightScale * 6;
     speed = 3.6;
     radius = 0.42;
   } else if (kind === 'ranged') {
-    hp = 38 + (world.runState.currentNight - 1) * 8;
+    hp = 38 + nightScale * 8;
     speed = 2.15;
     radius = 0.5;
     attackTimer = 1.8;
+  } else if (kind === 'stealth') {
+    hp = 36 + nightScale * 7;
+    speed = 3.35;
+    radius = 0.46;
   } else if (kind === 'elite') {
-    hp = 140 + (world.runState.currentNight - 1) * 28;
+    hp = 140 + nightScale * 28;
     speed = 2.25;
     radius = 0.85;
   }
@@ -182,6 +252,7 @@ export function spawnEnemy(
     attackTimer,
     slowTimer: 0,
     freezeTimer: 0,
+    stealthPhase: (world.nextEntityId * 0.9) % (Math.PI * 2),
   };
   world.enemies.push(enemy);
   return enemy;
@@ -193,14 +264,18 @@ export function spawnEnemyWave(
   includeElite = false,
   includeRanged = world.runState.currentNight >= 3,
 ): void {
+  const actualCount = world.doubleNextWave ? count * 2 : count;
+  world.doubleNextWave = false;
   const baseAngle = (world.elapsedTime * 1.37) % (Math.PI * 2);
-  for (let i = 0; i < count; i++) {
-    const angle = baseAngle + (i / Math.max(1, count)) * Math.PI * 2;
+  for (let i = 0; i < actualCount; i++) {
+    const angle = baseAngle + (i / Math.max(1, actualCount)) * Math.PI * 2;
     let kind: EnemyKind = 'grunt';
     if (includeRanged && i % 4 === 2) {
       kind = 'ranged';
     } else if (i % 4 === 3) {
       kind = 'thief';
+    } else if (world.runState.currentNight >= 5 && i % 7 === 5) {
+      kind = 'stealth';
     }
     spawnEnemy(world, kind, angle);
   }
@@ -211,15 +286,24 @@ export function spawnEnemyWave(
 
 export function spawnNpcTrader(
   world: GameWorldState,
-  forcedNpcId?: 'solo' | 'npc_ash' | 'npc_shadow',
+  forcedNpcId?: TraderNpcId,
+  unlockedNpcsOverride?: PartnerNpcId[],
 ): void {
   if (world.activeNpc || world.isGameOver || world.phase !== 'COMBAT') return;
 
-  const offer = pickUpgradeOffer(world, forcedNpcId);
+  const offer = pickUpgradeOffer(world, forcedNpcId, unlockedNpcsOverride);
   const lanternCount = countUpgrade(world.runState.ownedUpgrades, 'u_0_3');
   const lightR = Math.min(
     11.0,
-    Math.max(5.5, getLightRadiusForFire(world.runState.fireLevel, lanternCount) * 0.75),
+    Math.max(
+      5.5,
+      getLightRadiusForFire(
+        world.runState.fireLevel,
+        lanternCount,
+        world.lightRadiusPenalty,
+        world.salvationLightTimer,
+      ) * 0.75,
+    ),
   );
   const angle = (world.nextEntityId * 1.85) % (Math.PI * 2);
   const pos: Vec2 = {
@@ -277,13 +361,103 @@ export function triggerShockwave(
   }
 }
 
-export function resolveNpcTrade(world: GameWorldState, choice: TradeChoice): boolean {
+export function onAcquireUpgrade(
+  world: GameWorldState,
+  upgradeId: string,
+  rngRoll = Math.random(),
+): string | null {
+  recordDiscoveredUpgrade(upgradeId);
+
+  switch (upgradeId) {
+    case 'u_3_1': {
+      if (rngRoll < 0.5) {
+        world.gamblerJackpotCount += 1;
+        return '🎁 Hộp Mù nổ CỰC PHẨM (+100% Sát thương)!';
+      }
+      world.gamblerBrickCount += 1;
+      return '🧱 Hộp Mù ra CỤC GẠCH (+1 ST, -5% tốc chạy)!';
+    }
+    case 'u_3_4':
+      world.hideHpBar = true;
+      return '🃏 Đã nhận Gói Nợ May Rủi (+50% ST, +30% tốc đánh, ẩn thanh máu)!';
+    case 'u_4_1':
+      world.fireDrainMultiplier *= 1.25;
+      return '💳 Thẻ Tín Dụng Ma: 0% Lửa, +40% ST, lửa cạn nhanh +25%!';
+    case 'u_4_2': {
+      const excessHearts = Math.max(0, world.runState.hp - 1);
+      if (excessHearts > 0) {
+        world.runState.hp = 1;
+        world.runState.fireLevel = Math.min(100, world.runState.fireLevel + excessHearts * 25);
+      }
+      world.iframeTimer = Math.max(world.iframeTimer, 3.0);
+      return `📜 Đánh Tráo ${excessHearts} Tim dư thành +${excessHearts * 25}% Lửa!`;
+    }
+    case 'u_4_4': {
+      world.fireDrainMultiplier *= 1.15;
+      const extras = pickThreeOtherNpcUpgrades('npc_notary', world.nextEntityId + 3).slice(0, 2);
+      for (const extra of extras) {
+        world.runState.ownedUpgrades.push(extra.id);
+        onAcquireUpgrade(world, extra.id, rngRoll);
+      }
+      return `🧾 Thế Chấp: Nhận thêm ${extras.map((e) => e.name).join(' & ')}!`;
+    }
+    case 'u_5_1':
+      world.runState.hp = world.runState.maxHp;
+      return '🤍 Ơn Nghĩa Linh Hồn: Hồi đầy Tim máu & +10% tốc chạy!';
+    case 'u_5_3':
+      world.soulShieldReady = true;
+      world.soulShieldCooldown = 0;
+      return '🔰 Lá Chắn Vong Linh: Sẵn sàng chặn 1 đòn (CD 20s)!';
+    case 'u_5_4':
+      world.fireDrainMultiplier *= 0.85;
+      return '🕯️ Lửa Sưởi Ấm: Giảm 15% tốc độ tắt lửa & hồi 1 Tim mỗi đêm!';
+    case 'u_6_1': {
+      const idxToRecycle = world.runState.ownedUpgrades.findIndex((id) => id !== 'u_6_1');
+      if (idxToRecycle !== -1) {
+        world.runState.ownedUpgrades.splice(idxToRecycle, 1);
+      }
+      world.runState.fireLevel = Math.min(100, world.runState.fireLevel + 60);
+      return '♻️ Thanh Lý Tài Sản: Hủy 1 đồ cũ ➔ +60% Lửa & +20% ST vĩnh viễn!';
+    }
+    case 'u_6_4': {
+      const idxToRecycle = world.runState.ownedUpgrades.findIndex((id) => id !== 'u_6_4');
+      if (idxToRecycle !== -1) {
+        world.runState.ownedUpgrades.splice(idxToRecycle, 1);
+      }
+      world.pendingRecycleChoices = pickThreeOtherNpcUpgrades('npc_crow', world.nextEntityId + 11);
+      return '🗃️ Đống Tro Tàn Đổi Đời: Chọn miễn phí 1 trong 3 nâng cấp!';
+    }
+    default:
+      return null;
+  }
+}
+
+export function resolvePendingRecycleChoice(world: GameWorldState, upgradeId: string): boolean {
+  if (!world.pendingRecycleChoices) return false;
+  const chosen = world.pendingRecycleChoices.find((u) => u.id === upgradeId);
+  if (!chosen) return false;
+  world.runState.ownedUpgrades.push(chosen.id);
+  world.pendingRecycleChoices = null;
+  const msg = onAcquireUpgrade(world, chosen.id);
+  setBanner(world, msg ?? `🗃️ Đã đổi lấy [${chosen.icon} ${chosen.name}] miễn phí!`, 3.6);
+  return true;
+}
+
+export function resolveNpcTrade(
+  world: GameWorldState,
+  choice: TradeChoice,
+  rngRoll = Math.random(),
+): boolean {
   const npc = world.activeNpc;
   if (!npc || world.isGameOver) return false;
 
   const { offer } = npc;
 
   if (choice === 'BUY') {
+    if (offer.requiresRecycle && world.runState.ownedUpgrades.length === 0) {
+      setBanner(world, '⚠️ Chưa có đồ cũ để thanh lý! Hãy Mặc Cả hoặc Bỏ Đi.', 3.0);
+      return false;
+    }
     world.runState.fireLevel = Math.max(1, world.runState.fireLevel - offer.fireCost);
     world.runState.totalFireSold += offer.fireCost;
     world.runState.ownedUpgrades.push(offer.id);
@@ -292,12 +466,17 @@ export function resolveNpcTrade(world: GameWorldState, choice: TradeChoice): boo
         (world.runState.npcTradeCount[offer.npcId] ?? 0) + 1;
     }
     world.skipStreak = 0;
+    const specialNote = onAcquireUpgrade(world, offer.id, rngRoll);
     world.npcBark = {
       text: pickNpcBark(offer.npcId, 'BUY', world.nextEntityId),
       pos: { ...npc.pos },
       timer: 2.2,
     };
-    setBanner(world, `Đã mua [${offer.name}] (-${offer.fireCost}% Lửa)!`, 3.4);
+    setBanner(
+      world,
+      specialNote ?? `Đã mua [${offer.name}] (-${offer.fireCost}% Lửa)!`,
+      3.5,
+    );
   } else if (choice === 'BARGAIN') {
     world.runState.ownedUpgrades.push(offer.id);
     if (offer.npcId !== 'solo') {
@@ -305,13 +484,20 @@ export function resolveNpcTrade(world: GameWorldState, choice: TradeChoice): boo
         (world.runState.npcTradeCount[offer.npcId] ?? 0) + 1;
     }
     world.skipStreak = 0;
+    const specialNote = onAcquireUpgrade(world, offer.id, rngRoll);
     applyBargainPenalty(world, offer.bargainPenalty);
     world.npcBark = {
       text: pickNpcBark(offer.npcId, 'BARGAIN', world.nextEntityId),
       pos: { ...npc.pos },
       timer: 2.2,
     };
-    setBanner(world, `Mặc cả [${offer.name}]! Bất lợi: ${offer.bargainText}`, 3.8);
+    setBanner(
+      world,
+      specialNote
+        ? `${specialNote} (Bất lợi: ${offer.bargainText})`
+        : `Mặc cả [${offer.name}]! Bất lợi: ${offer.bargainText}`,
+      3.8,
+    );
   } else {
     world.skipStreak += 1;
     world.npcBark = {
@@ -335,14 +521,7 @@ export function resolveNpcTrade(world: GameWorldState, choice: TradeChoice): boo
   return true;
 }
 
-function applyBargainPenalty(
-  world: GameWorldState,
-  penalty: GameWorldState['activeNpc'] extends infer T
-    ? T extends { offer: { bargainPenalty: infer P } }
-      ? P
-      : never
-    : never,
-): void {
+function applyBargainPenalty(world: GameWorldState, penalty: BargainPenaltyKind): void {
   switch (penalty) {
     case 'spawn_elite':
       spawnEnemy(world, 'elite');
@@ -351,11 +530,18 @@ function applyBargainPenalty(
       spawnEnemy(world, 'ranged');
       spawnEnemy(world, 'ranged');
       break;
+    case 'spawn_stealth':
+      spawnEnemy(world, 'stealth');
+      spawnEnemy(world, 'stealth');
+      break;
     case 'enemy_haste_night':
       world.nightModifiers.enemySpeedMult *= 1.2;
       break;
     case 'enemy_haste_perm':
       world.enemySpeedMultiplier *= 1.15;
+      break;
+    case 'enemy_haste_30s':
+      world.tempEnemyHasteTimer = 30.0;
       break;
     case 'fire_drain_perm':
       world.fireDrainMultiplier *= 1.1;
@@ -378,9 +564,52 @@ function applyBargainPenalty(
     case 'move_speed_down':
       world.playerSpeedPenalty += 0.1;
       break;
+    case 'move_speed_down_night':
+      world.nightModifiers.playerSpeedMult *= 0.9;
+      break;
     case 'lose_hp_1':
       world.runState.hp = Math.max(1, world.runState.hp - 1);
       checkWillpowerTrigger(world);
+      break;
+    case 'double_next_wave':
+      world.doubleNextWave = true;
+      break;
+    case 'enemy_dodge_10':
+      world.enemyDodgeChance = Math.min(0.45, world.enemyDodgeChance + 0.1);
+      break;
+    case 'next_hit_double_50':
+      world.nextHitDoubleRisk = true;
+      break;
+    case 'light_down_20':
+      world.lightRadiusPenalty = Math.min(0.5, world.lightRadiusPenalty + 0.2);
+      break;
+    case 'light_down_15':
+      world.lightRadiusPenalty = Math.min(0.5, world.lightRadiusPenalty + 0.15);
+      break;
+    case 'max_hp_down_1':
+      world.runState.maxHp = Math.max(1, world.runState.maxHp - 1);
+      world.runState.hp = Math.min(world.runState.hp, world.runState.maxHp);
+      break;
+    case 'enemy_attack_fast_20':
+      world.enemyAttackSpeedMult *= 1.2;
+      break;
+    case 'no_dash_night':
+      world.nightModifiers.noDash = true;
+      break;
+    case 'no_knockback':
+      world.noKnockback = true;
+      break;
+    case 'base_dmg_down_10':
+      world.baseDamagePenalty = Math.min(0.45, world.baseDamagePenalty + 0.1);
+      break;
+    case 'dash_speed_down_15':
+      world.dashSpeedMultiplier *= 0.85;
+      break;
+    case 'vuln_extra_10':
+      world.extraDamageRiskChance = Math.min(0.5, world.extraDamageRiskChance + 0.1);
+      break;
+    case 'skip_next_receipt':
+      world.skipNextReceiptFlag = true;
       break;
   }
 }
@@ -410,6 +639,38 @@ export function tryApplyPlayerDamage(world: GameWorldState, dodgeRoll = Math.ran
     return false;
   }
 
+  // u_5_3: Lá Chắn Vong Linh blocks 1 full hit (CD 20s)
+  if (world.soulShieldReady && countUpgrade(world.runState.ownedUpgrades, 'u_5_3') > 0) {
+    world.soulShieldReady = false;
+    world.soulShieldCooldown = 20.0;
+    world.iframeTimer = 0.6;
+    triggerShockwave(world, world.player.pos, 4.2, 'purple');
+    setBanner(world, '🔰 Lá Chắn Vong Linh chặn hoàn toàn đòn đánh!', 2.2);
+    return false;
+  }
+
+  // Endless Companion: npc_soul blocks 1 hit every 12s
+  if (
+    world.runState.isEndless &&
+    world.runState.endlessLoadout.companionNpcId === 'npc_soul' &&
+    world.companionShieldReady
+  ) {
+    world.companionShieldReady = false;
+    world.companionShieldCooldown = 12.0;
+    world.iframeTimer = 0.6;
+    triggerShockwave(world, world.player.pos, 4.0, 'gold');
+    setBanner(world, '🤍 Trợ Thủ Linh Hồn chặn giúp 1 đòn đánh!', 2.2);
+    return false;
+  }
+
+  // u_3_3: Đồng Xu Hai Mặt — 50% dodge + +50% speed for 2s
+  if (countUpgrade(world.runState.ownedUpgrades, 'u_3_3') > 0 && dodgeRoll < 0.5) {
+    world.iframeTimer = 0.45;
+    world.gamblerSpeedBoostTimer = 2.0;
+    setBanner(world, '🪙 Đồng Xu Hai Mặt: Né đòn & +50% Tốc chạy 2s!', 2.0);
+    return false;
+  }
+
   // u_2_4: +25% dodge chance during Ember Frenzy
   const needleCount = countUpgrade(world.runState.ownedUpgrades, 'u_2_4');
   if (needleCount > 0 && isEmberFrenzy(world.runState.fireLevel)) {
@@ -421,7 +682,18 @@ export function tryApplyPlayerDamage(world: GameWorldState, dodgeRoll = Math.ran
     }
   }
 
-  world.runState.hp = Math.max(0, world.runState.hp - 1);
+  let hpLost = 1;
+  if (world.nextHitDoubleRisk) {
+    world.nextHitDoubleRisk = false;
+    if (dodgeRoll >= 0.5) {
+      hpLost = 2;
+      setBanner(world, '🪙 Xui xẻo! Bất lợi Đồng Xu: Mất 2 Tim máu!', 2.4);
+    }
+  } else if (world.extraDamageRiskChance > 0 && dodgeRoll < world.extraDamageRiskChance) {
+    hpLost = 2;
+  }
+
+  world.runState.hp = Math.max(0, world.runState.hp - hpLost);
   world.iframeTimer = PLAYER_IFRAME_DURATION;
   world.screenShake = Math.max(world.screenShake, 0.32);
 
@@ -452,6 +724,7 @@ export function tryApplyPlayerDamage(world: GameWorldState, dodgeRoll = Math.ran
 export function tryPlayerDash(world: GameWorldState, moveInput: Vec2): boolean {
   if (
     world.isGameOver ||
+    world.nightModifiers.noDash ||
     (world.phase !== 'COMBAT' &&
       world.phase !== 'BOSS_FIGHT' &&
       world.phase !== 'NIGHT_6_CONTRACT')
@@ -476,6 +749,7 @@ export function tryPlayerDash(world: GameWorldState, moveInput: Vec2): boolean {
 export function getComputedPlayerStats(world: GameWorldState) {
   const owned = world.runState.ownedUpgrades;
   const frenzy = isEmberFrenzy(world.runState.fireLevel);
+  const weapon = world.runState.endlessLoadout.startingWeaponId;
 
   const frenzyRageCount = countUpgrade(owned, 'u_0_1');
   const dashFireCount = countUpgrade(owned, 'u_0_2');
@@ -484,31 +758,76 @@ export function getComputedPlayerStats(world: GameWorldState) {
   const explosionCount = countUpgrade(owned, 'u_1_2');
   const orbitCount = countUpgrade(owned, 'u_1_3');
   const shovelCount = countUpgrade(owned, 'u_1_4');
+  const debtPackCount = countUpgrade(owned, 'u_3_4');
+  const creditCardCount = countUpgrade(owned, 'u_4_1');
+  const soulGraceCount = countUpgrade(owned, 'u_5_1');
+  const soulWispCount = countUpgrade(owned, 'u_5_2');
+  const crowLiquidateCount = countUpgrade(owned, 'u_6_1');
+  const vultureWingCount = countUpgrade(owned, 'u_6_3');
 
-  const frenzyDmgMult = frenzy
-    ? frenzyRageCount > 0
-      ? 2.5 + (frenzyRageCount - 1) * 0.5
-      : EMBER_FRENZY_DMG_MULT
-    : 1.0;
+  let frenzyDmgMult = 1.0;
+  if (frenzy) {
+    frenzyDmgMult =
+      frenzyRageCount > 0 ? 2.5 + (frenzyRageCount - 1) * 0.5 : EMBER_FRENZY_DMG_MULT;
+    if (weapon === 'weapon_noir_frenzy') {
+      frenzyDmgMult += 0.25;
+    }
+  }
 
   const speedMult =
-    Math.max(0.55, 1 - world.playerSpeedPenalty) *
+    Math.max(0.5, 1 - world.playerSpeedPenalty - world.gamblerBrickCount * 0.05) *
+    (1 + soulGraceCount * 0.1 + vultureWingCount * 0.2) *
+    world.nightModifiers.playerSpeedMult *
+    (world.gamblerSpeedBoostTimer > 0 ? 1.5 : 1.0) *
     (frenzy ? EMBER_FRENZY_SPEED_MULT : 1.0);
-  const damage =
-    BASE_ATTACK_DAMAGE *
-    (1 + swordCount * 0.8) *
+
+  const gamblerWheelMult = world.gamblerDmgBoostTimer > 0 ? 3.0 : 1.0;
+  const weaponDmgMult = weapon === 'weapon_unstable_bag' ? 1.55 : 1.0;
+
+  const damageMult =
+    (1 +
+      swordCount * 0.8 +
+      world.gamblerJackpotCount * 1.0 +
+      debtPackCount * 0.5 +
+      creditCardCount * 0.4 +
+      world.bloodPenBonusDmg +
+      crowLiquidateCount * 0.2 +
+      world.vultureBuffStacks * 0.02 -
+      world.baseDamagePenalty) *
+    weaponDmgMult *
     world.nightModifiers.damageMult *
-    frenzyDmgMult;
-  const attackCooldown = BASE_ATTACK_COOLDOWN / (1 + shovelCount * 0.2);
+    frenzyDmgMult *
+    gamblerWheelMult;
+
+  const damage = Math.max(5, BASE_ATTACK_DAMAGE * damageMult + world.gamblerBrickCount);
+
+  const atkSpeedBonus =
+    shovelCount * 0.2 +
+    debtPackCount * 0.3 +
+    creditCardCount * 0.3 +
+    world.crowTalonStacks * 0.15 +
+    (world.companionAtkBoostTimer > 0 ? 0.5 : 0);
+
+  const attackCooldown = BASE_ATTACK_COOLDOWN / Math.max(0.4, 1 + atkSpeedBonus);
   const attackRange =
     BASE_ATTACK_RANGE * (1 + swordCount * 0.15) * world.nightModifiers.rangeMult;
   const attackArc = BASE_ATTACK_ARC * (swordCount > 0 ? 1.25 : 1.0);
-  const knockback =
-    BASE_KNOCKBACK *
-    (1 + shovelCount * 0.5) *
-    (frenzy && frenzyRageCount > 0 ? 1.45 : 1.0);
+  const knockback = world.noKnockback
+    ? 0
+    : BASE_KNOCKBACK *
+      (1 + shovelCount * 0.5) *
+      (weapon === 'weapon_cup' ? 1.8 : 1.0) *
+      (frenzy && frenzyRageCount > 0 ? 1.45 : 1.0);
+
+  const notaryCompanionMult =
+    world.runState.isEndless && world.runState.endlessLoadout.companionNpcId === 'npc_notary'
+      ? 2.2
+      : 1.0;
   const woodPickupRadius =
-    WOOD_PICKUP_RADIUS * Math.max(0.45, 1 - world.smallWoodPenaltyCount * 0.25);
+    WOOD_PICKUP_RADIUS *
+    Math.max(0.45, 1 - world.smallWoodPenaltyCount * 0.25) *
+    (soulWispCount > 0 ? 2.6 : 1.0) *
+    notaryCompanionMult;
 
   return {
     frenzy,
@@ -534,7 +853,7 @@ function normalizeAngleDiff(a: number, b: number): number {
   return Math.abs(diff);
 }
 
-export function performSlash(world: GameWorldState, angle: number): void {
+export function performSlash(world: GameWorldState, angle: number, roll = Math.random()): void {
   const stats = getComputedPlayerStats(world);
   world.attackCooldown = stats.attackCooldown;
 
@@ -562,6 +881,9 @@ export function performSlash(world: GameWorldState, angle: number): void {
       const angleDiff = normalizeAngleDiff(angleToEnemy, angle);
 
       if (angleDiff <= stats.attackArc * 0.5 || dist < 0.95) {
+        if (world.enemyDodgeChance > 0 && roll < world.enemyDodgeChance) {
+          continue;
+        }
         hitAny = true;
         damageEnemyById(world, enemy.id, stats.damage, angleToEnemy, stats.knockback, 0);
       }
@@ -587,6 +909,9 @@ export function performSlash(world: GameWorldState, angle: number): void {
     if (stats.swordCount > 0) {
       world.runState.fireLevel = Math.max(1, world.runState.fireLevel - 0.5);
     }
+    if (countUpgrade(world.runState.ownedUpgrades, 'u_6_2') > 0 && roll < 0.2) {
+      world.crowTalonStacks = Math.min(4, world.crowTalonStacks + 1);
+    }
   }
 }
 
@@ -597,7 +922,7 @@ export function damageBoss(
   knockback: number,
 ): void {
   const boss = world.boss;
-  if (!boss || world.phase === 'ENDING') return;
+  if (!boss || world.endingResult) return;
 
   boss.hp -= damage;
   boss.hitFlashTimer = 0.11;
@@ -613,7 +938,6 @@ export function damageBoss(
     setBanner(world, '⚡ THANH TRA NỢ NỔI ĐIÊN (PHASE 2): Kiểm Toán Khẩn Cấp!', 3.8);
   }
 
-  // Drop Soul Wood chunks at every 20% HP milestone so player can sustain campfire during Boss fight
   while (boss.hp > 0 && boss.hp / boss.maxHp <= boss.nextWoodThresholdPct) {
     for (let k = 0; k < 2; k++) {
       const a = k * Math.PI + boss.nextWoodThresholdPct * 5;
@@ -637,6 +961,24 @@ export function damageBoss(
     world.nightKillsCount += 1;
     triggerShockwave(world, deathPos, 12.0, 'gold');
     world.screenShake = 0.45;
+
+    if (world.runState.isEndless) {
+      // Endless Boss defeated -> reward fire & advance to next Endless Night
+      world.runState.fireLevel = Math.min(100, world.runState.fireLevel + 35);
+      world.runState.currentNight += 1;
+      recordEndlessNightProgress(world.runState.currentNight);
+      world.phase = 'COMBAT';
+      world.nightTimer = 0;
+      world.nightKillsCount = 0;
+      setBanner(
+        world,
+        `🏆 Hạ Thanh Tra Bất Tận! +35% Lửa — Tiến vào Đêm ${world.runState.currentNight}!`,
+        4.0,
+      );
+      spawnEnemyWave(world, 4 + Math.min(6, Math.floor(world.runState.currentNight / 2)), true, true);
+      return;
+    }
+
     completeRunWithEnding(world);
   }
 }
@@ -678,6 +1020,12 @@ function damageEnemyById(
     world.enemies.splice(idx, 1);
     world.killsCount += 1;
     world.nightKillsCount += 1;
+
+    // u_4_3: Bút Ký Bằng Máu — killing Elite grants +10% perm DMG & drains 5% fire
+    if (enemy.kind === 'elite' && countUpgrade(world.runState.ownedUpgrades, 'u_4_3') > 0) {
+      world.bloodPenBonusDmg += 0.1;
+      world.runState.fireLevel = Math.max(1, world.runState.fireLevel - 5);
+    }
 
     // u_0_3: Đèn Lồng Quá Tải — heal +1% fire every 5 kills
     const lanternCount = countUpgrade(world.runState.ownedUpgrades, 'u_0_3');
@@ -730,10 +1078,13 @@ function damageEnemyById(
 }
 
 // ============================================================================
-// DAY 3: NIGHT 6 EXCLUSIVE CONTRACT, ULTIMATES, NIGHT 8 BOSS & ENDINGS
+// NIGHT 6 EXCLUSIVE CONTRACT (TOP 3 UNLOCKED NPCS), 6 ULTIMATES, BOSS & ENDINGS
 // ============================================================================
 
-export function enterNight6Contract(world: GameWorldState): void {
+export function enterNight6Contract(
+  world: GameWorldState,
+  unlockedNpcsOverride?: PartnerNpcId[],
+): void {
   if (world.isGameOver) return;
 
   world.phase = 'NIGHT_6_CONTRACT';
@@ -746,18 +1097,29 @@ export function enterNight6Contract(world: GameWorldState): void {
   world.boss = null;
   world.canSellFinalFire = false;
 
-  const unlockedPool: PartnerNpcId[] = ['npc_ash', 'npc_shadow'];
-  unlockedPool.sort(
+  const metaUnlocked =
+    unlockedNpcsOverride && unlockedNpcsOverride.length > 0
+      ? [...unlockedNpcsOverride]
+      : [...loadMetaProgression().unlockedNpcs];
+
+  metaUnlocked.sort(
     (a, b) => (world.runState.npcTradeCount[b] ?? 0) - (world.runState.npcTradeCount[a] ?? 0),
   );
+  const topPool = metaUnlocked.slice(0, 3);
 
-  // Position top candidates in a semicircle north of the central campfire
-  const positions: Vec2[] = [
-    { x: -4.8, z: -3.6 },
-    { x: 4.8, z: -3.6 },
-  ];
+  const positions: Vec2[] =
+    topPool.length >= 3
+      ? [
+          { x: -5.2, z: -3.2 },
+          { x: 0, z: -5.6 },
+          { x: 5.2, z: -3.2 },
+        ]
+      : [
+          { x: -4.8, z: -3.6 },
+          { x: 4.8, z: -3.6 },
+        ];
 
-  const candidates: ContractCandidate[] = unlockedPool.map((npcId, idx) => {
+  const candidates: ContractCandidate[] = topPool.map((npcId, idx) => {
     const ult = ULTIMATE_BY_NPC[npcId];
     return {
       npcId,
@@ -825,6 +1187,7 @@ export function chooseNight6SoloUpgrade(world: GameWorldState, upgradeId = 'u_0_
   world.runState.activeUltimateId = null;
   world.ultimateCooldown = 0;
   world.runState.ownedUpgrades.push(chosen.id);
+  onAcquireUpgrade(world, chosen.id);
   world.contractState = null;
 
   startNight7AfterContract(world);
@@ -837,17 +1200,37 @@ export function chooseNight6SoloUpgrade(world: GameWorldState, upgradeId = 'u_0_
   return true;
 }
 
+function applyNewNightHooks(world: GameWorldState): void {
+  if (countUpgrade(world.runState.ownedUpgrades, 'u_4_2') > 0) {
+    world.iframeTimer = Math.max(world.iframeTimer, 3.0);
+  }
+  const warmCount = countUpgrade(world.runState.ownedUpgrades, 'u_5_4');
+  if (warmCount > 0) {
+    world.runState.hp = Math.min(world.runState.maxHp, world.runState.hp + warmCount);
+  }
+}
+
 function startNight7AfterContract(world: GameWorldState): void {
   world.phase = 'COMBAT';
   world.runState.currentNight = 7;
   world.nightTimer = 0;
   world.nightKillsCount = 0;
   world.npcSpawnTimer = 6.5;
-  world.nightModifiers = { rangeMult: 1.0, damageMult: 1.0, enemySpeedMult: 1.0 };
+  world.nightModifiers = {
+    rangeMult: 1.0,
+    damageMult: 1.0,
+    enemySpeedMult: 1.0,
+    playerSpeedMult: 1.0,
+    noDash: false,
+  };
+  applyNewNightHooks(world);
   spawnEnemyWave(world, 6, true, true);
 }
 
-export function tryActivateUltimate(world: GameWorldState): boolean {
+export function tryActivateUltimate(
+  world: GameWorldState,
+  rngRoll = Math.random(),
+): boolean {
   if (
     world.isGameOver ||
     (world.phase !== 'COMBAT' && world.phase !== 'BOSS_FIGHT') ||
@@ -865,25 +1248,20 @@ export function tryActivateUltimate(world: GameWorldState): boolean {
   world.ultimateMaxCooldown = def.cooldown;
 
   if (ultId === 'ult_ash_meteor') {
-    // Call 5 giant ash meteors targeting Boss + enemies + arena ring
     const targets: Vec2[] = [];
-    if (world.boss) {
-      targets.push({ ...world.boss.pos });
-    }
+    if (world.boss) targets.push({ ...world.boss.pos });
     for (const e of world.enemies) {
       if (targets.length >= 5) break;
       targets.push({ ...e.pos });
     }
     while (targets.length < 5) {
       const a = world.aimAngle + (targets.length / 5) * Math.PI * 2;
-      const r = 4.6;
-      const rawX = world.player.pos.x + Math.cos(a) * r;
-      const rawZ = world.player.pos.z + Math.sin(a) * r;
+      const rawX = world.player.pos.x + Math.cos(a) * 4.6;
+      const rawZ = world.player.pos.z + Math.sin(a) * 4.6;
       const d = Math.hypot(rawX, rawZ);
       const clamp = d > ARENA_RADIUS - 1.8 ? (ARENA_RADIUS - 1.8) / d : 1;
       targets.push({ x: rawX * clamp, z: rawZ * clamp });
     }
-
     for (let i = 0; i < 5; i++) {
       const delay = 0.06 + i * 0.1;
       world.meteors.push({
@@ -917,14 +1295,87 @@ export function tryActivateUltimate(world: GameWorldState): boolean {
     return true;
   }
 
+  if (ultId === 'ult_gambler_wheel') {
+    if (rngRoll < 0.5) {
+      world.runState.fireLevel = Math.min(100, world.runState.fireLevel + 40);
+      triggerShockwave(world, { x: 0, z: 0 }, 8.0, 'fire');
+      setBanner(world, '🎲 VÒNG QUAY TỐ TẤT: Trúng lớn +40% Lửa Trại!', 3.0);
+    } else {
+      world.gamblerDmgBoostTimer = 6.0;
+      triggerShockwave(world, world.player.pos, 8.0, 'gold');
+      setBanner(world, '🎲 VÒNG QUAY TỐ TẤT: x3 SÁT THƯƠNG trong 6 giây!', 3.0);
+    }
+    return true;
+  }
+
+  if (ultId === 'ult_notary_seize') {
+    let totalGained = 0;
+    for (const w of world.woods) {
+      totalGained += w.value;
+    }
+    world.woods = [];
+
+    // Transform up to 3 nearest enemies into Soul Wood
+    const sorted = [...world.enemies].sort(
+      (a, b) =>
+        Math.hypot(a.pos.x - world.player.pos.x, a.pos.z - world.player.pos.z) -
+        Math.hypot(b.pos.x - world.player.pos.x, b.pos.z - world.player.pos.z),
+    );
+    const seizedIds = new Set(sorted.slice(0, 3).map((e) => e.id));
+    let seizedCount = 0;
+    for (let i = world.enemies.length - 1; i >= 0; i--) {
+      if (seizedIds.has(world.enemies[i].id)) {
+        world.enemies.splice(i, 1);
+        world.killsCount += 1;
+        world.nightKillsCount += 1;
+        totalGained += WOOD_BASE_FIRE_VALUE;
+        seizedCount += 1;
+      }
+    }
+    world.runState.fireLevel = Math.min(100, world.runState.fireLevel + totalGained);
+    triggerShockwave(world, world.player.pos, 11.0, 'gold');
+    setBanner(
+      world,
+      `⚖️ TỊCH THU TÀI SẢN: Biến ${seizedCount} quái thành củi & nạp ngay +${Math.round(totalGained)}% Lửa!`,
+      3.2,
+    );
+    return true;
+  }
+
+  if (ultId === 'ult_soul_salvation') {
+    world.salvationLightTimer = 5.0;
+    for (const enemy of world.enemies) {
+      const dist = Math.hypot(enemy.pos.x, enemy.pos.z);
+      const nx = dist > 1e-4 ? enemy.pos.x / dist : 1;
+      const nz = dist > 1e-4 ? enemy.pos.z / dist : 0;
+      enemy.pos.x = nx * (ARENA_RADIUS - enemy.radius - 0.5);
+      enemy.pos.z = nz * (ARENA_RADIUS - enemy.radius - 0.5);
+      enemy.knockbackVel = { x: nx * 10, z: nz * 10 };
+    }
+    triggerShockwave(world, { x: 0, z: 0 }, ARENA_RADIUS, 'gold');
+    setBanner(world, '🕊️ ÁNH SÁNG CỨU RỖI: Sáng 100% 5s & đẩy văng toàn bộ quái!', 3.2);
+    return true;
+  }
+
+  if (ultId === 'ult_crow_flock') {
+    world.crowFlockTimer = 6.0;
+    world.crowFlockTickTimer = 0.05;
+    triggerShockwave(world, world.player.pos, 7.0, 'crimson');
+    setBanner(world, '🐦‍⬛ ĐÀN QUẠ ĐÒI NỢ: Triệu hồi đàn quạ rỉa máu Tinh Anh & Boss 6s!', 3.2);
+    return true;
+  }
+
   return false;
 }
 
-export function enterBossFight(world: GameWorldState): void {
+export function enterBossFight(world: GameWorldState, nightNumber = 8): void {
   if (world.isGameOver) return;
 
+  const bossTier = Math.max(1, Math.floor(nightNumber / 8));
+  const scaledHp = Math.round(BOSS_MAX_HP * (1 + (bossTier - 1) * 0.55));
+
   world.phase = 'BOSS_FIGHT';
-  world.runState.currentNight = 8;
+  world.runState.currentNight = nightNumber;
   world.receiptState = null;
   world.contractState = null;
   world.activeNpc = null;
@@ -932,15 +1383,22 @@ export function enterBossFight(world: GameWorldState): void {
   world.projectiles = [];
   world.nightTimer = 0;
   world.nightKillsCount = 0;
-  world.nightModifiers = { rangeMult: 1.0, damageMult: 1.0, enemySpeedMult: 1.0 };
+  world.nightModifiers = {
+    rangeMult: 1.0,
+    damageMult: 1.0,
+    enemySpeedMult: 1.0,
+    playerSpeedMult: 1.0,
+    noDash: false,
+  };
+  applyNewNightHooks(world);
 
   world.boss = {
     id: allocId(world),
-    name: 'Thanh Tra Nợ',
+    name: bossTier > 1 ? `Thanh Tra Nợ Bậc ${bossTier}` : 'Thanh Tra Nợ',
     pos: { x: 0, z: -9.5 },
     knockbackVel: { x: 0, z: 0 },
-    hp: BOSS_MAX_HP,
-    maxHp: BOSS_MAX_HP,
+    hp: scaledHp,
+    maxHp: scaledHp,
     radius: BOSS_RADIUS,
     phase: 1,
     intent: 'CHASE',
@@ -961,7 +1419,7 @@ export function enterBossFight(world: GameWorldState): void {
 
   setBanner(
     world,
-    '👔 ĐÊM 8 — BOSS THANH TRA NỢ! Đánh bại hắn hoặc lại gần bấm [F] Bán 100% Lửa Cuối!',
+    `👔 ĐÊM ${nightNumber} — BOSS ${world.boss.name.toUpperCase()}! Đánh bại hoặc bấm [F] Bán 100% Lửa Cuối!`,
     5.0,
   );
 }
@@ -997,11 +1455,18 @@ export function completeRunWithEnding(
 ): void {
   const endingId = resolveEnding(world.runState);
   const def = ENDING_DEFINITIONS[endingId];
-  const { meta, newlyUnlocked } = recordCompletedEnding(
+  const { meta, newlyUnlocked, unlockedNewNpcId } = recordCompletedEnding(
     endingId,
     world.runState.totalFireSold,
     storageBackend,
   );
+  if (world.runState.isEndless) {
+    recordEndlessNightProgress(world.runState.currentNight, storageBackend);
+  }
+
+  const unlockedNewNpcName = unlockedNewNpcId
+    ? ULTIMATE_BY_NPC[unlockedNewNpcId].npcName
+    : null;
 
   world.phase = 'ENDING';
   world.enemies = [];
@@ -1017,12 +1482,28 @@ export function completeRunWithEnding(
     rewardHint: def.rewardHint,
     isNoir: def.isNoir,
     newlyUnlocked,
+    unlockedNewNpcName,
     totalUnlockedCount: meta.unlockedEndings.length,
   };
 }
 
 export function enterNightReceipt(world: GameWorldState): void {
   if (world.isGameOver || world.phase === 'NIGHT_RECEIPT' || world.phase === 'ENDING') return;
+  if (world.skipNextReceiptFlag) {
+    world.skipNextReceiptFlag = false;
+    world.phase = 'NIGHT_RECEIPT';
+    world.receiptState = {
+      completedNight: world.runState.currentNight,
+      timer: 0,
+      maxTimer: 5.0,
+      line: '',
+      feeAmount: 0,
+      killsThisNight: world.nightKillsCount,
+    };
+    skipNightReceipt(world);
+    return;
+  }
+
   const entry = pickRandomReceipt(world.runState.currentNight, world.killsCount);
   world.phase = 'NIGHT_RECEIPT';
   world.enemies = [];
@@ -1043,26 +1524,39 @@ export function skipNightReceipt(world: GameWorldState): void {
   const completedNight = world.receiptState?.completedNight ?? world.runState.currentNight;
   world.receiptState = null;
 
-  if (completedNight >= 7) {
-    enterBossFight(world);
+  const nextNight = completedNight + 1;
+  if ((!world.runState.isEndless && completedNight >= 7) || (world.runState.isEndless && nextNight % 8 === 0)) {
+    enterBossFight(world, nextNight);
     return;
   }
 
   world.phase = 'COMBAT';
   world.nightTimer = 0;
   world.nightKillsCount = 0;
-  world.runState.currentNight = completedNight + 1;
+  world.runState.currentNight = nextNight;
+  if (world.runState.isEndless) {
+    recordEndlessNightProgress(nextNight);
+  }
   world.nightModifiers = {
     rangeMult: 1.0,
     damageMult: 1.0,
     enemySpeedMult: 1.0,
+    playerSpeedMult: 1.0,
+    noDash: false,
   };
+  applyNewNightHooks(world);
 
   const night = world.runState.currentNight;
   const phaseTitle =
     night <= 2 ? 'Sương Mù Xanh' : night <= 5 ? 'Mưa Tro Đỏ' : 'Nhật Thực Tím';
-  setBanner(world, `🌙 Bắt đầu Đêm ${night} (${phaseTitle})!`, 3.5);
-  spawnEnemyWave(world, 2 + Math.min(4, night), night >= 4, night >= 3);
+  setBanner(
+    world,
+    world.runState.isEndless
+      ? `♾️ Bất Tận Đêm ${night} (${phaseTitle})!`
+      : `🌙 Bắt đầu Đêm ${night} (${phaseTitle})!`,
+    3.5,
+  );
+  spawnEnemyWave(world, 2 + Math.min(5, night), night >= 4, night >= 3);
 }
 
 export function jumpToNight(world: GameWorldState, targetNight: number): void {
@@ -1075,6 +1569,7 @@ export function jumpToNight(world: GameWorldState, targetNight: number): void {
   world.meteors = [];
   world.dashTrailNodes = [];
   world.shadowZones = [];
+  world.pendingRecycleChoices = null;
   if (world.runState.fireLevel <= 0) {
     world.runState.fireLevel = 100;
   }
@@ -1083,12 +1578,12 @@ export function jumpToNight(world: GameWorldState, targetNight: number): void {
   }
   world.runState.soldFinalFireToBoss = false;
 
-  if (targetNight === 6) {
+  if (targetNight === 6 && !world.runState.isEndless) {
     enterNight6Contract(world);
     return;
   }
-  if (targetNight >= 8) {
-    enterBossFight(world);
+  if (targetNight >= 8 && (!world.runState.isEndless || targetNight % 8 === 0)) {
+    enterBossFight(world, targetNight);
     return;
   }
 
@@ -1102,8 +1597,14 @@ export function jumpToNight(world: GameWorldState, targetNight: number): void {
   world.nightKillsCount = 0;
   world.enemies = [];
   world.projectiles = [];
-  world.nightModifiers = { rangeMult: 1.0, damageMult: 1.0, enemySpeedMult: 1.0 };
-  spawnEnemyWave(world, 3 + Math.min(3, targetNight), targetNight >= 4, targetNight >= 3);
+  world.nightModifiers = {
+    rangeMult: 1.0,
+    damageMult: 1.0,
+    enemySpeedMult: 1.0,
+    playerSpeedMult: 1.0,
+    noDash: false,
+  };
+  spawnEnemyWave(world, 3 + Math.min(4, targetNight), targetNight >= 4, targetNight >= 3);
   setBanner(world, `🛠️ Debug: Nhảy tới Đêm ${world.runState.currentNight}!`, 2.5);
 }
 
@@ -1111,7 +1612,8 @@ export function grantUpgradeForDebug(world: GameWorldState, upgradeId: string): 
   const up = getUpgradeById(upgradeId);
   if (!up) return false;
   world.runState.ownedUpgrades.push(up.id);
-  setBanner(world, `🛠️ Debug: Nhận [${up.name}]`, 2.2);
+  const note = onAcquireUpgrade(world, up.id);
+  setBanner(world, note ?? `🛠️ Debug: Nhận [${up.name}]`, 2.2);
   return true;
 }
 
@@ -1123,6 +1625,78 @@ export function grantUltimateForDebug(world: GameWorldState, ultId: UltimateId):
   world.ultimateCooldown = 0;
   world.ultimateMaxCooldown = def.cooldown;
   setBanner(world, `🛠️ Debug: Cấp [${def.icon} ${def.name}] (Phím E sẵn sàng)!`, 2.8);
+}
+
+function stepEndlessCompanion(world: GameWorldState, dt: number): void {
+  const comp = world.runState.endlessLoadout.companionNpcId;
+  if (!world.runState.isEndless || !comp) return;
+
+  world.companionAtkBoostTimer = Math.max(0, world.companionAtkBoostTimer - dt);
+  world.companionShieldCooldown = Math.max(0, world.companionShieldCooldown - dt);
+  if (comp === 'npc_soul' && world.companionShieldCooldown <= 0) {
+    world.companionShieldReady = true;
+  }
+
+  // Follow player if flying companion, or perch near campfire if stationary companion
+  const isStationary = comp === 'npc_ash' || comp === 'npc_shadow' || comp === 'npc_soul';
+  const target: Vec2 = isStationary
+    ? { x: 1.85, z: -1.35 }
+    : { x: world.player.pos.x - 1.4, z: world.player.pos.z - 1.1 };
+
+  const lerp = 1 - Math.exp(-6 * dt);
+  world.companionPos.x += (target.x - world.companionPos.x) * lerp;
+  world.companionPos.z += (target.z - world.companionPos.z) * lerp;
+
+  world.companionActionTimer -= dt;
+  if (world.companionActionTimer > 0) return;
+
+  if (comp === 'npc_ash') {
+    world.companionActionTimer = 8.0;
+    triggerShockwave(world, { x: 0, z: 0 }, 5.8, 'fire');
+    for (let i = world.enemies.length - 1; i >= 0; i--) {
+      const e = world.enemies[i];
+      if (Math.hypot(e.pos.x, e.pos.z) <= 5.8 + e.radius) {
+        damageEnemyById(world, e.id, 65, Math.atan2(e.pos.z, e.pos.x), 7.5, 0);
+      }
+    }
+    if (world.boss && Math.hypot(world.boss.pos.x, world.boss.pos.z) <= 5.8 + world.boss.radius) {
+      damageBoss(world, 65, Math.atan2(world.boss.pos.z, world.boss.pos.x), 1.5);
+    }
+  } else if (comp === 'npc_shadow') {
+    world.companionActionTimer = 10.0;
+    triggerShockwave(world, { x: 0, z: 0 }, 10.0, 'purple');
+    for (const e of world.enemies) {
+      e.slowTimer = Math.max(e.slowTimer, 3.0);
+    }
+    if (world.boss) {
+      world.boss.slowTimer = Math.max(world.boss.slowTimer, 2.5);
+    }
+  } else if (comp === 'npc_gambler') {
+    world.companionActionTimer = 15.0;
+    if (Math.random() < 0.5) {
+      world.runState.fireLevel = Math.min(100, world.runState.fireLevel + 15);
+      setBanner(world, '🎲 Trợ Thủ Đánh Cược: Hồi +15% Lửa!', 2.0);
+    } else {
+      world.companionAtkBoostTimer = 5.0;
+      setBanner(world, '🎲 Trợ Thủ Đánh Cược: +50% Tốc đánh trong 5s!', 2.0);
+    }
+  } else if (comp === 'npc_crow') {
+    world.companionActionTimer = 2.5;
+    if (world.boss) {
+      const dmg = Math.max(25, world.boss.maxHp * 0.04);
+      damageBoss(world, dmg, 0, 0);
+      triggerShockwave(world, world.boss.pos, 2.0, 'crimson');
+    } else {
+      const elite = world.enemies.find((e) => e.kind === 'elite') ?? world.enemies[0];
+      if (elite) {
+        const dmg = Math.max(22, elite.maxHp * 0.25);
+        triggerShockwave(world, elite.pos, 1.8, 'crimson');
+        damageEnemyById(world, elite.id, dmg, 0, 2.0, 0);
+      }
+    }
+  } else {
+    world.companionActionTimer = 5.0;
+  }
 }
 
 function stepMeteorStrikes(world: GameWorldState, dt: number): void {
@@ -1298,7 +1872,11 @@ export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: numbe
     if (world.npcBark.timer <= 0) world.npcBark = null;
   }
 
-  // Handle 5-second Debt Receipt break between nights
+  // Pause simulation while choosing u_6_4 recycle reward
+  if (world.pendingRecycleChoices) {
+    return;
+  }
+
   if (world.phase === 'NIGHT_RECEIPT' && world.receiptState) {
     world.receiptState.timer -= dt;
     if (world.receiptState.timer <= 0) {
@@ -1307,11 +1885,16 @@ export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: numbe
     return;
   }
 
-  // Handle End-of-Night-6 Exclusive Contract Phase (fire drain paused, free walk)
   if (world.phase === 'NIGHT_6_CONTRACT' && world.contractState) {
     const stats = getComputedPlayerStats(world);
     world.aimAngle = input.aimAngle;
-    world.player = stepPlayerMovement(world.player, input.move, dt, stats.speedMult);
+    world.player = stepPlayerMovement(
+      world.player,
+      input.move,
+      dt,
+      stats.speedMult,
+      world.dashSpeedMultiplier,
+    );
 
     for (const cand of world.contractState.candidates) {
       cand.playerNear =
@@ -1335,9 +1918,25 @@ export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: numbe
   world.iframeTimer = Math.max(0, world.iframeTimer - dt);
   world.woodBlockTimer = Math.max(0, world.woodBlockTimer - dt);
   world.willpowerCooldown = Math.max(0, world.willpowerCooldown - dt);
+  world.tempEnemyHasteTimer = Math.max(0, world.tempEnemyHasteTimer - dt);
+  world.gamblerDmgBoostTimer = Math.max(0, world.gamblerDmgBoostTimer - dt);
+  world.gamblerSpeedBoostTimer = Math.max(0, world.gamblerSpeedBoostTimer - dt);
+  world.salvationLightTimer = Math.max(0, world.salvationLightTimer - dt);
+
+  if (world.vultureBuffTimer > 0) {
+    world.vultureBuffTimer = Math.max(0, world.vultureBuffTimer - dt);
+    if (world.vultureBuffTimer === 0) world.vultureBuffStacks = 0;
+  }
+
+  if (countUpgrade(world.runState.ownedUpgrades, 'u_5_3') > 0 && !world.soulShieldReady) {
+    world.soulShieldCooldown = Math.max(0, world.soulShieldCooldown - dt);
+    if (world.soulShieldCooldown <= 0) {
+      world.soulShieldReady = true;
+    }
+  }
 
   if (world.phase === 'COMBAT' && world.nightTimer >= world.nightDuration) {
-    if (world.runState.currentNight === 6) {
+    if (world.runState.currentNight === 6 && !world.runState.contractedNPC) {
       enterNight6Contract(world);
     } else {
       enterNightReceipt(world);
@@ -1349,7 +1948,13 @@ export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: numbe
 
   // 1. Step Player Movement
   const wasDashing = world.player.dashTimer > 0;
-  world.player = stepPlayerMovement(world.player, input.move, dt, stats.speedMult);
+  world.player = stepPlayerMovement(
+    world.player,
+    input.move,
+    dt,
+    stats.speedMult,
+    world.dashSpeedMultiplier,
+  );
 
   if (Math.cos(world.aimAngle) >= 0 && !world.player.isMoving) {
     world.player.facingX = 1;
@@ -1371,10 +1976,23 @@ export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: numbe
     }
   }
 
-  // 2. Drain Campfire over time (+30% in Nights 7-8 Purple Eclipse)
+  // 2. Drain Campfire over time (+30% in Nights 7-8; +15% every 5 nights in Endless; -15% with Soul companion)
   if (!world.godMode) {
-    const nightDrainScale = world.runState.currentNight >= 7 ? 1.3 : 1.0;
-    const drain = BASE_FIRE_DRAIN_PER_SEC * world.fireDrainMultiplier * nightDrainScale * dt;
+    const nightDrainScale = !world.runState.isEndless && world.runState.currentNight >= 7 ? 1.3 : 1.0;
+    const endlessScale = world.runState.isEndless
+      ? 1 + Math.floor((world.runState.currentNight - 1) / 5) * 0.15
+      : 1.0;
+    const soulCompMult =
+      world.runState.isEndless && world.runState.endlessLoadout.companionNpcId === 'npc_soul'
+        ? 0.85
+        : 1.0;
+    const drain =
+      BASE_FIRE_DRAIN_PER_SEC *
+      world.fireDrainMultiplier *
+      nightDrainScale *
+      endlessScale *
+      soulCompMult *
+      dt;
     world.runState.fireLevel = Math.max(0, world.runState.fireLevel - drain);
     if (world.runState.fireLevel <= 0) {
       world.isGameOver = true;
@@ -1383,7 +2001,7 @@ export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: numbe
     }
   }
 
-  // 3. NPC Truce Ring (only during COMBAT Nights 1-7)
+  // 3. NPC Truce Ring
   if (world.phase === 'COMBAT') {
     if (world.activeNpc) {
       const distToNpc = Math.hypot(
@@ -1432,8 +2050,30 @@ export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: numbe
     }
   }
 
-  // 5. Ultimate Meteors, Orbiting Fire (u_1_3), Dash Trail (u_0_2) & Shadow Zones (u_2_2)
+  // 5. Ultimates (Meteors, Crow Flock), Companion AI, Orbitals, Trails & Shadow Zones
   stepMeteorStrikes(world, dt);
+  if (world.endingResult) return;
+
+  if (world.crowFlockTimer > 0) {
+    world.crowFlockTimer = Math.max(0, world.crowFlockTimer - dt);
+    world.crowFlockTickTimer -= dt;
+    if (world.crowFlockTickTimer <= 0) {
+      world.crowFlockTickTimer = 0.45;
+      if (world.boss) {
+        damageBoss(world, 45, 0, 0);
+        triggerShockwave(world, world.boss.pos, 2.2, 'crimson');
+        if (world.endingResult) return;
+      } else {
+        const priority = world.enemies.find((e) => e.kind === 'elite') ?? world.enemies[0];
+        if (priority) {
+          triggerShockwave(world, priority.pos, 2.0, 'crimson');
+          damageEnemyById(world, priority.id, 55, 0, 2.5, 0);
+        }
+      }
+    }
+  }
+
+  stepEndlessCompanion(world, dt);
   if (world.endingResult) return;
 
   if (stats.orbitCount > 0) {
@@ -1525,34 +2165,35 @@ export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: numbe
     }
   }
 
-  // 6. Periodic Enemy Spawning (during COMBAT Nights 1-7)
+  // 6. Periodic Enemy Spawning
   if (world.phase === 'COMBAT') {
     world.enemySpawnTimer -= dt;
-    if (world.enemySpawnTimer <= 0 && world.enemies.length < 24) {
-      const count = 1 + Math.floor(world.runState.currentNight * 0.55);
+    if (world.enemySpawnTimer <= 0 && world.enemies.length < 28) {
+      const count = 1 + Math.floor(Math.min(12, world.runState.currentNight) * 0.55);
       spawnEnemyWave(
         world,
         count,
         world.runState.currentNight >= 5 && world.nextEntityId % 5 === 0,
         world.runState.currentNight >= 3,
       );
-      world.enemySpawnTimer = Math.max(1.65, 3.6 - world.runState.currentNight * 0.22);
+      world.enemySpawnTimer = Math.max(1.5, 3.6 - Math.min(10, world.runState.currentNight) * 0.22);
     }
   }
 
-  // 6b. Boss Fight AI (Night 8)
   if (world.phase === 'BOSS_FIGHT') {
     stepBossAi(world, dt);
     if (world.isGameOver || world.phase !== 'BOSS_FIGHT') return;
   }
 
-  // 7. Step Enemies AI, Ranged Shooting, Knockback & Collisions
+  // 7. Step Enemies AI
+  const tempHasteMult = world.tempEnemyHasteTimer > 0 ? 1.15 : 1.0;
   for (let i = world.enemies.length - 1; i >= 0; i--) {
     const enemy = world.enemies[i];
     if (!enemy) continue;
     enemy.hitFlashTimer = Math.max(0, enemy.hitFlashTimer - dt);
     enemy.slowTimer = Math.max(0, enemy.slowTimer - dt);
     enemy.freezeTimer = Math.max(0, enemy.freezeTimer - dt);
+    enemy.stealthPhase += dt * 3.5;
 
     if (enemy.freezeTimer > 0) {
       continue;
@@ -1567,7 +2208,11 @@ export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: numbe
 
     const slowScale = enemy.slowTimer > 0 ? 0.5 : 1.0;
     const moveSpd =
-      enemy.speed * world.enemySpeedMultiplier * world.nightModifiers.enemySpeedMult * slowScale;
+      enemy.speed *
+      world.enemySpeedMultiplier *
+      world.nightModifiers.enemySpeedMult *
+      tempHasteMult *
+      slowScale;
 
     if (enemy.kind === 'ranged') {
       let moveSign = 1;
@@ -1577,10 +2222,10 @@ export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: numbe
       enemy.pos.x += (dirX * moveSpd * moveSign + enemy.knockbackVel.x) * dt;
       enemy.pos.z += (dirZ * moveSpd * moveSign + enemy.knockbackVel.z) * dt;
 
-      enemy.attackTimer -= dt;
+      enemy.attackTimer -= dt * world.enemyAttackSpeedMult;
       if (enemy.attackTimer <= 0 && dist <= 13.5 && !playerProtectedByTruce) {
         enemy.attackTimer = 2.4;
-        const projSpeed = 7.2;
+        const projSpeed = 7.2 * world.enemyAttackSpeedMult;
         world.projectiles.push({
           id: allocId(world),
           pos: { x: enemy.pos.x, z: enemy.pos.z },
@@ -1659,7 +2304,7 @@ export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: numbe
     }
   }
 
-  // 8. Step Enemy Projectiles
+  // 8. Step Projectiles
   for (let p = world.projectiles.length - 1; p >= 0; p--) {
     const proj = world.projectiles[p];
     proj.pos.x += proj.vel.x * dt;
@@ -1690,8 +2335,15 @@ export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: numbe
     }
   }
 
-  // 9. Soul Wood Magnet Pickup & Campfire Delivery (respects u_0_4 woodBlockTimer)
+  // 9. Soul Wood Magnet Pickup & Campfire Delivery (with u_3_2 Dice, u_6_3 Vulture, Notary Companion)
   if (world.woodBlockTimer <= 0) {
+    const diceCount = countUpgrade(world.runState.ownedUpgrades, 'u_3_2');
+    const vultureCount = countUpgrade(world.runState.ownedUpgrades, 'u_6_3');
+    const notaryCompMult =
+      world.runState.isEndless && world.runState.endlessLoadout.companionNpcId === 'npc_notary'
+        ? 1.2
+        : 1.0;
+
     for (let i = world.woods.length - 1; i >= 0; i--) {
       const wood = world.woods[i];
       const dx = world.player.pos.x - wood.pos.x;
@@ -1699,8 +2351,18 @@ export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: numbe
       const dist = Math.hypot(dx, dz);
 
       if (dist <= 0.65) {
+        let gainedVal = wood.value * notaryCompMult;
+        if (diceCount > 0) {
+          const r = ((wood.id * 37) % 100) / 100;
+          if (r < 0.05) gainedVal = 0;
+          else if (r < 0.2) gainedVal *= 3;
+        }
+        if (vultureCount > 0) {
+          world.vultureBuffStacks += vultureCount;
+          world.vultureBuffTimer = 5.0;
+        }
         world.carryingWoodCount += 1;
-        world.carryingWoodValue += wood.value;
+        world.carryingWoodValue += gainedVal;
         world.woods.splice(i, 1);
       } else if (dist <= stats.woodPickupRadius) {
         const pullSpeed = 9.5;

@@ -9,10 +9,13 @@ import {
   PLAYER_BASE_SPEED,
   PLAYER_RADIUS,
 } from './constants.ts';
-import type { PlayerBody, PlayerRunState, Vec2 } from './types.ts';
+import type { EndlessLoadout, PlayerBody, PlayerRunState, Vec2 } from './types.ts';
 
-/** Creates the initial run state matching GDD v3.0 defaults. */
-export function createInitialRunState(): PlayerRunState {
+/** Creates the initial run state matching GDD v3.0 defaults (supports Endless Mode). */
+export function createInitialRunState(options?: {
+  isEndless?: boolean;
+  loadout?: EndlessLoadout;
+}): PlayerRunState {
   return {
     currentNight: 1,
     fireLevel: INITIAL_FIRE_LEVEL,
@@ -24,6 +27,11 @@ export function createInitialRunState(): PlayerRunState {
     contractedNPC: null,
     activeUltimateId: null,
     soldFinalFireToBoss: false,
+    isEndless: Boolean(options?.isEndless),
+    endlessLoadout: options?.loadout ?? {
+      companionNpcId: null,
+      startingWeaponId: 'default',
+    },
   };
 }
 
@@ -104,6 +112,7 @@ export function stepPlayerMovement(
   moveInput: Vec2,
   dt: number,
   speedMultiplier = 1.0,
+  dashSpeedMultiplier = 1.0,
 ): PlayerBody {
   const safeDt = Math.max(0, dt);
   const normalized = normalizeMoveInput(moveInput);
@@ -112,8 +121,9 @@ export function stepPlayerMovement(
   const nextDashTimer = Math.max(0, body.dashTimer - safeDt);
 
   const moveSpeed = PLAYER_BASE_SPEED * speedMultiplier;
+  const effectiveDashSpeed = DASH_SPEED * dashSpeedMultiplier;
   const velocity = isDashing
-    ? { x: body.dashDir.x * DASH_SPEED, z: body.dashDir.z * DASH_SPEED }
+    ? { x: body.dashDir.x * effectiveDashSpeed, z: body.dashDir.z * effectiveDashSpeed }
     : { x: normalized.x * moveSpeed, z: normalized.z * moveSpeed };
 
   const rawNextPos: Vec2 = {

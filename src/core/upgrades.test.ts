@@ -11,8 +11,8 @@ import {
   tryPlayerDash,
 } from './world.ts';
 
-describe('core/upgrades (Sets 0, 1, 2 — 12 upgrades)', () => {
-  it('defines all 12 upgrades from GDD Sets 0, 1, and 2', () => {
+describe('core/upgrades (Sets 0–6 — 28 upgrades)', () => {
+  it('defines all 12 base upgrades from GDD Sets 0, 1, and 2 within the 28-item catalog', () => {
     const expectedIds = [
       'u_0_1', 'u_0_2', 'u_0_3', 'u_0_4',
       'u_1_1', 'u_1_2', 'u_1_3', 'u_1_4',
@@ -21,7 +21,7 @@ describe('core/upgrades (Sets 0, 1, 2 — 12 upgrades)', () => {
     for (const id of expectedIds) {
       expect(UPGRADE_CATALOG.some((u) => u.id === id)).toBe(true);
     }
-    expect(UPGRADE_CATALOG.length).toBe(12);
+    expect(UPGRADE_CATALOG.length).toBe(28);
   });
 
   it('u_1_2 triggers AoE explosion on kill and chains damage to nearby enemies', () => {

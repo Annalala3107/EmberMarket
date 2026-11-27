@@ -1,16 +1,27 @@
 import { DASH_COOLDOWN } from '../core/constants.ts';
-import { loadMetaProgression } from '../core/persistence.ts';
+import { loadMetaProgression, unlockAllMetaForDebug } from '../core/persistence.ts';
 import type {
+  EndlessLoadout,
+  EndlessWeaponId,
   EnemyKind,
   GameWorldState,
   PartnerNpcId,
   TradeChoice,
+  TraderNpcId,
   UltimateId,
 } from '../core/types.ts';
 import { getSoloUpgrades, getUpgradeById, UPGRADE_CATALOG } from '../core/upgrades.ts';
 import { isEmberFrenzy } from '../core/world.ts';
 import { getAtmosphereForNight } from '../data/atmosphere.ts';
-import { MVP_TOTAL_ENDINGS, ULTIMATE_DEFINITIONS } from '../data/contractsAndEndings.ts';
+import {
+  ALL_ENDING_IDS,
+  ENDING_DEFINITIONS,
+  ENDLESS_WEAPONS,
+  NPC_UNLOCK_ORDER,
+  TOTAL_ENDINGS_COUNT,
+  ULTIMATE_BY_NPC,
+  ULTIMATE_DEFINITIONS,
+} from '../data/contractsAndEndings.ts';
 import type { ScreenProjection } from '../render/ArenaScene.ts';
 
 export interface HudCallbacks {
@@ -19,10 +30,12 @@ export interface HudCallbacks {
   onSignContract: (npcId: PartnerNpcId) => void;
   onOpenSoloChoice: () => void;
   onChooseSoloUpgrade: (upgradeId: string) => void;
+  onChooseRecycleUpgrade: (upgradeId: string) => void;
   onSellFinalFireToBoss: () => void;
   onActivateUltimate: () => void;
+  onStartEndlessRun: (loadout: EndlessLoadout) => void;
   onJumpNight: (night: number) => void;
-  onSpawnNpc: (npcId?: 'solo' | 'npc_ash' | 'npc_shadow') => void;
+  onSpawnNpc: (npcId?: TraderNpcId) => void;
   onSpawnEnemy: (kind: EnemyKind) => void;
   onTriggerReceipt: () => void;
   onToggleFrenzy: () => void;
@@ -31,21 +44,24 @@ export interface HudCallbacks {
   onGrantUpgrade: (id: string) => void;
   onGrantUltimate: (ultId: UltimateId) => void;
   onAddFireSold: (amount: number) => void;
+  onUnlockAllMeta: () => void;
   onRestart: () => void;
 }
 
 /**
- * Day 3 MVP HUD:
- * - Combat HUD + Ultimate Cooldown Bar + Total Fire Sold tracker
- * - Night 6 Exclusive Contract Dock (Sign NPC vs Solo Set 0 Free Upgrade Picker)
- * - Night 8 Debt Inspector Boss HP Bar + Secret [Key F] Sell 100% Final Fire Prompt
- * - Ending Dossier / Noir Resignation Letter Modal (Endings 1, 2, 7, 8, 9)
- * - Expanded F1 Debug Console Drawer
+ * Increment 4 Full-Content HUD:
+ * - Combat HUD + Ultimate Bar + Hidden HP support (u_3_4) + Gamepad Badge
+ * - Night 6 Top-3 NPC Contract Dock + Solo Picker
+ * - u_6_4 Recycle 3-Choice Picker Modal
+ * - Sổ Nợ (Codex) Modal (9/9 Endings, 6/6 NPCs, 28/28 Upgrades)
+ * - Endless Mode Loadout Modal (1 Companion + 1 Starting Weapon)
+ * - Expanded F1 Debug Drawer
  */
 export class HudOverlay {
   private readonly vignetteEl: HTMLDivElement;
   private readonly root: HTMLDivElement;
   private readonly nightLabelEl: HTMLDivElement;
+  private readonly gamepadPillEl: HTMLSpanElement;
   private readonly fireValueEl: HTMLSpanElement;
   private readonly fireBarEl: HTMLDivElement;
   private readonly frenzyPillEl: HTMLDivElement;
@@ -72,6 +88,22 @@ export class HudOverlay {
   private readonly contractCardsEl: HTMLDivElement;
   private readonly soloPickerEl: HTMLDivElement;
   private lastContractSignature = '';
+
+  private readonly recycleModalEl: HTMLDivElement;
+  private readonly recycleGridEl: HTMLDivElement;
+  private lastRecycleSignature = '';
+
+  private readonly codexModalEl: HTMLDivElement;
+  private readonly codexBodyEl: HTMLDivElement;
+  private codexOpen = false;
+
+  private readonly endlessModalEl: HTMLDivElement;
+  private readonly endlessCompanionsEl: HTMLDivElement;
+  private readonly endlessWeaponsEl: HTMLDivElement;
+  private readonly endlessBtnEl: HTMLButtonElement;
+  private endlessOpen = false;
+  private selectedCompanion: PartnerNpcId | null = null;
+  private selectedWeapon: EndlessWeaponId = 'default';
 
   private readonly npcPopupEl: HTMLDivElement;
   private readonly npcNameEl: HTMLSpanElement;
@@ -124,13 +156,14 @@ export class HudOverlay {
     this.root.innerHTML = `
       <div class="hud-top">
         <div class="hud-badge">
-          <div class="hud-title">Chợ Đêm Ranh Giới — MVP 8 Đêm (2.5D)</div>
+          <div class="hud-title">Chợ Đêm Ranh Giới — Full Content (2.5D)</div>
           <div class="hud-subtitle" data-night-label>Đêm 1 • Sương Mù Xanh</div>
           <div class="legend-row">
             <span><i class="dot dot--blue"></i>Bạn</span>
             <span><i class="dot dot--red"></i>Quái / Boss</span>
             <span><i class="dot dot--orange"></i>Lửa &amp; Củi</span>
-            <span><i class="dot dot--yellow"></i>Hợp Đồng NPC</span>
+            <span><i class="dot dot--yellow"></i>6 NPC</span>
+            <span class="gamepad-pill" data-gamepad-pill style="display: none">🎮 Tay cầm</span>
           </div>
         </div>
 
@@ -207,7 +240,11 @@ export class HudOverlay {
           <kbd>E</kbd>/<kbd>Space</kbd> Tối Thượng •
           <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> Giao kèo
         </div>
-        <button class="debug-toggle-btn" data-debug-toggle>🛠️ Debug (F1)</button>
+        <div class="hud-bottom-actions">
+          <button class="debug-toggle-btn codex-btn" data-codex-toggle>📖 Sổ Nợ (Tab)</button>
+          <button class="debug-toggle-btn endless-btn" data-endless-toggle>♾️ Bất Tận</button>
+          <button class="debug-toggle-btn" data-debug-toggle>🛠️ Debug (F1)</button>
+        </div>
       </div>
     `;
     container.appendChild(this.root);
@@ -229,7 +266,7 @@ export class HudOverlay {
     this.contractDockEl.innerHTML = `
       <div class="contract-dock-header">
         📜 SỰ KIỆN CUỐI ĐÊM 6 — KÝ HỢP ĐỒNG ĐỘC QUYỀN
-        <span>(Lửa tạm ngừng cạn • Đi bộ lại gần NPC / Lửa hoặc bấm chọn trực tiếp)</span>
+        <span>(Lửa tạm ngừng cạn • Top 3 NPC đã giao dịch nhiều nhất)</span>
       </div>
       <div class="contract-cards" data-contract-cards></div>
       <div class="solo-picker-panel" data-solo-picker style="display: none">
@@ -238,6 +275,55 @@ export class HudOverlay {
       </div>
     `;
     container.appendChild(this.contractDockEl);
+
+    // u_6_4 Recycle 3-Choice Modal
+    this.recycleModalEl = document.createElement('div');
+    this.recycleModalEl.className = 'ending-modal';
+    this.recycleModalEl.innerHTML = `
+      <div class="ending-card">
+        <div class="ending-badge">🗃️ ĐỐNG TRO TÀN ĐỔI ĐỜI (u_6_4)</div>
+        <h2>Chọn 1 trong 3 cổ vật miễn phí</h2>
+        <div class="solo-picker-grid" data-recycle-grid style="margin-top: 14px"></div>
+      </div>
+    `;
+    container.appendChild(this.recycleModalEl);
+
+    // Sổ Nợ (Codex) Modal
+    this.codexModalEl = document.createElement('div');
+    this.codexModalEl.className = 'ending-modal';
+    this.codexModalEl.innerHTML = `
+      <div class="codex-card">
+        <div class="codex-header">
+          <h2>📖 SỔ NỢ TẬP ĐOÀN ÂM PHỦ (CODEX)</h2>
+          <button class="sandbox-btn" data-codex-close>✖ Đóng [Tab]</button>
+        </div>
+        <div class="codex-body" data-codex-body></div>
+      </div>
+    `;
+    container.appendChild(this.codexModalEl);
+
+    // Endless Mode Loadout Modal
+    this.endlessModalEl = document.createElement('div');
+    this.endlessModalEl.className = 'ending-modal';
+    this.endlessModalEl.innerHTML = `
+      <div class="codex-card">
+        <div class="codex-header">
+          <h2>♾️ CHẾ ĐỘ BẤT TẬN (ENDLESS LOADOUT)</h2>
+          <button class="sandbox-btn" data-endless-close>✖ Đóng</button>
+        </div>
+        <p style="margin: 6px 0 12px; font-size: 12.5px; color: #cbd5e1;">
+          Bỏ giới hạn cộng dồn đồ (stack vô hạn) • Mỗi 5 đêm lửa cạn +15% • Boss xuất hiện mỗi 8 đêm.
+        </p>
+        <div class="debug-section-title">1. Chọn 1 Trợ Thủ (Mở từ Ending 1–6)</div>
+        <div class="loadout-grid" data-endless-companions style="margin: 8px 0 14px"></div>
+        <div class="debug-section-title">2. Chọn 1 Vũ Khí Khởi Đầu (Mở từ Ending 7–9)</div>
+        <div class="loadout-grid" data-endless-weapons style="margin: 8px 0 16px"></div>
+        <button class="contract-sign-btn contract-sign-btn--solo" data-endless-start style="width: 100%; padding: 10px; font-size: 13.5px;">
+          🚀 BẮT ĐẦU CHẾ ĐỘ BẤT TẬN
+        </button>
+      </div>
+    `;
+    container.appendChild(this.endlessModalEl);
 
     // Floating NPC Trade Card
     this.npcPopupEl = document.createElement('div');
@@ -259,13 +345,11 @@ export class HudOverlay {
     `;
     container.appendChild(this.npcPopupEl);
 
-    // Bark Speech Bubble
     this.barkBubbleEl = document.createElement('div');
     this.barkBubbleEl.className = 'npc-bark-bubble';
     this.barkBubbleEl.style.display = 'none';
     container.appendChild(this.barkBubbleEl);
 
-    // Off-screen NPC directional arrow
     this.offscreenArrowEl = document.createElement('div');
     this.offscreenArrowEl.className = 'npc-offscreen-arrow';
     this.offscreenArrowEl.style.display = 'none';
@@ -317,35 +401,46 @@ export class HudOverlay {
         `<button class="sandbox-btn" data-grant="${u.id}" title="${u.shortDesc}">${u.icon} ${u.id}</button>`,
     ).join('');
     this.debugDrawerEl.innerHTML = `
-      <div class="debug-section-title">⏱️ Nhảy Nhanh Đêm 1–8 &amp; Sự Kiện</div>
+      <div class="debug-section-title">⏱️ Nhảy Nhanh Đêm &amp; Meta</div>
       <div class="debug-grid">
-        <button class="sandbox-btn" data-dbg="night1">Đêm 1 (Xanh)</button>
-        <button class="sandbox-btn" data-dbg="night3">Đêm 3 (Tro)</button>
-        <button class="sandbox-btn" data-dbg="night6">📜 Đêm 6 (HĐ)</button>
-        <button class="sandbox-btn" data-dbg="night7">🌙 Đêm 7 (Tím)</button>
-        <button class="sandbox-btn" data-dbg="night8">👔 Boss Đêm 8</button>
+        <button class="sandbox-btn" data-dbg="night1">Đêm 1</button>
+        <button class="sandbox-btn" data-dbg="night3">Đêm 3</button>
+        <button class="sandbox-btn" data-dbg="night6">📜 Đêm 6</button>
+        <button class="sandbox-btn" data-dbg="night7">🌙 Đêm 7</button>
+        <button class="sandbox-btn" data-dbg="night8">👔 Boss 8</button>
         <button class="sandbox-btn" data-dbg="receipt">🧾 Biên Lai</button>
+        <button class="sandbox-btn" data-dbg="unlock_all">🔓 Mở khóa All</button>
+        <button class="sandbox-btn" data-dbg="endless_now">♾️ Vào Bất Tận</button>
       </div>
-      <div class="debug-section-title">⚡ Tối Thượng, Lửa &amp; Trạng Thái</div>
+      <div class="debug-section-title">⚡ 6 Tối Thượng &amp; Trạng Thái</div>
       <div class="debug-grid">
-        <button class="sandbox-btn" data-dbg="ult_ash">☄️ Ult Tro</button>
-        <button class="sandbox-btn" data-dbg="ult_shadow">✂️ Ult Bóng</button>
+        <button class="sandbox-btn" data-dbg="ult_ash">☄️ Tro</button>
+        <button class="sandbox-btn" data-dbg="ult_shadow">✂️ Bóng</button>
+        <button class="sandbox-btn" data-dbg="ult_gambler">🎲 Cược</button>
+        <button class="sandbox-btn" data-dbg="ult_notary">⚖️ Công Chứng</button>
+        <button class="sandbox-btn" data-dbg="ult_soul">🕊️ Cứu Rỗi</button>
+        <button class="sandbox-btn" data-dbg="ult_crow">🐦‍⬛ Quạ</button>
         <button class="sandbox-btn" data-dbg="cast_ult">🚀 Nổ Ult (E)</button>
-        <button class="sandbox-btn" data-dbg="frenzy">🔥 Frenzy 25%</button>
-        <button class="sandbox-btn" data-dbg="heal">🟠 +30% Lửa</button>
-        <button class="sandbox-btn" data-dbg="sold100">💸 +100% Đã Bán</button>
-        <button class="sandbox-btn" data-dbg="god">🛡️ God Mode</button>
+        <button class="sandbox-btn" data-dbg="frenzy">🔥 25%</button>
+        <button class="sandbox-btn" data-dbg="heal">🟠 +30%</button>
+        <button class="sandbox-btn" data-dbg="sold100">💸 +100% Bán</button>
+        <button class="sandbox-btn" data-dbg="god">🛡️ God</button>
         <button class="sandbox-btn" data-dbg="restart">🔄 Reset</button>
       </div>
-      <div class="debug-section-title">🟡 Gọi NPC &amp; 🔴 Gọi Quái</div>
+      <div class="debug-section-title">🟡 Gọi 6 NPC &amp; 🔴 Gọi Quái</div>
       <div class="debug-grid">
-        <button class="sandbox-btn" data-dbg="npc_ash">NPC Buôn Tro</button>
-        <button class="sandbox-btn" data-dbg="npc_shadow">NPC Khâu Bóng</button>
-        <button class="sandbox-btn" data-dbg="npc_solo">Bộ 0 Solo</button>
-        <button class="sandbox-btn" data-dbg="spawn_ranged">Quái Đánh Xa</button>
-        <button class="sandbox-btn" data-dbg="spawn_elite">Quái Tinh Anh</button>
+        <button class="sandbox-btn" data-dbg="npc_ash">Buôn Tro</button>
+        <button class="sandbox-btn" data-dbg="npc_shadow">Khâu Bóng</button>
+        <button class="sandbox-btn" data-dbg="npc_gambler">Đánh Cược</button>
+        <button class="sandbox-btn" data-dbg="npc_notary">Công Chứng</button>
+        <button class="sandbox-btn" data-dbg="npc_soul">Linh Hồn</button>
+        <button class="sandbox-btn" data-dbg="npc_crow">Con Quạ</button>
+        <button class="sandbox-btn" data-dbg="npc_solo">Solo</button>
+        <button class="sandbox-btn" data-dbg="spawn_ranged">Đánh Xa</button>
+        <button class="sandbox-btn" data-dbg="spawn_stealth">Tàng Hình</button>
+        <button class="sandbox-btn" data-dbg="spawn_elite">Tinh Anh</button>
       </div>
-      <div class="debug-section-title">✨ Nhận nhanh 12 Nâng cấp (Bộ 0–2)</div>
+      <div class="debug-section-title">✨ Nhận nhanh 28 Nâng cấp (Bộ 0–6)</div>
       <div class="debug-grid">${upgradeButtonsHtml}</div>
       <div class="debug-meta-note" data-debug-meta></div>
     `;
@@ -366,6 +461,7 @@ export class HudOverlay {
     container.appendChild(this.gameOverEl);
 
     this.nightLabelEl = this.root.querySelector('[data-night-label]')!;
+    this.gamepadPillEl = this.root.querySelector('[data-gamepad-pill]')!;
     this.fireValueEl = this.root.querySelector('[data-fire-val]')!;
     this.fireBarEl = this.root.querySelector('[data-fire-bar]')!;
     this.frenzyPillEl = this.root.querySelector('[data-frenzy-pill]')!;
@@ -390,6 +486,11 @@ export class HudOverlay {
 
     this.contractCardsEl = this.contractDockEl.querySelector('[data-contract-cards]')!;
     this.soloPickerEl = this.contractDockEl.querySelector('[data-solo-picker]')!;
+    this.recycleGridEl = this.recycleModalEl.querySelector('[data-recycle-grid]')!;
+    this.codexBodyEl = this.codexModalEl.querySelector('[data-codex-body]')!;
+    this.endlessCompanionsEl = this.endlessModalEl.querySelector('[data-endless-companions]')!;
+    this.endlessWeaponsEl = this.endlessModalEl.querySelector('[data-endless-weapons]')!;
+    this.endlessBtnEl = this.root.querySelector('[data-endless-toggle]')!;
 
     this.npcNameEl = this.npcPopupEl.querySelector('[data-npc-name]')!;
     this.npcTimerEl = this.npcPopupEl.querySelector('[data-npc-timer]')!;
@@ -419,10 +520,31 @@ export class HudOverlay {
     this.debugMetaEl = this.debugDrawerEl.querySelector('[data-debug-meta]')!;
     this.gameOverReasonEl = this.gameOverEl.querySelector('[data-gameover-reason]')!;
 
-    // Event bindings
+    // Bind buttons
     this.root
       .querySelector('[data-debug-toggle]')!
       .addEventListener('click', () => this.toggleDebugDrawer());
+    this.root
+      .querySelector('[data-codex-toggle]')!
+      .addEventListener('click', () => this.toggleCodexModal());
+    this.endlessBtnEl.addEventListener('click', () => this.toggleEndlessModal());
+
+    this.codexModalEl
+      .querySelector('[data-codex-close]')!
+      .addEventListener('click', () => this.toggleCodexModal(false));
+    this.endlessModalEl
+      .querySelector('[data-endless-close]')!
+      .addEventListener('click', () => this.toggleEndlessModal(false));
+    this.endlessModalEl
+      .querySelector('[data-endless-start]')!
+      .addEventListener('click', () => {
+        this.toggleEndlessModal(false);
+        callbacks.onStartEndlessRun({
+          companionNpcId: this.selectedCompanion,
+          startingWeaponId: this.selectedWeapon,
+        });
+      });
+
     this.receiptSkipBtnEl.addEventListener('click', callbacks.onSkipReceipt);
     this.bossQuitBtnEl.addEventListener('click', callbacks.onSellFinalFireToBoss);
     this.endingModalEl
@@ -455,8 +577,19 @@ export class HudOverlay {
         else if (act === 'night7') callbacks.onJumpNight(7);
         else if (act === 'night8') callbacks.onJumpNight(8);
         else if (act === 'receipt') callbacks.onTriggerReceipt();
-        else if (act === 'ult_ash') callbacks.onGrantUltimate('ult_ash_meteor');
+        else if (act === 'unlock_all') {
+          unlockAllMetaForDebug();
+          callbacks.onUnlockAllMeta();
+          this.refreshDebugMetaText();
+          this.refreshEndlessUnlockButton();
+        } else if (act === 'endless_now') {
+          this.toggleEndlessModal(true);
+        } else if (act === 'ult_ash') callbacks.onGrantUltimate('ult_ash_meteor');
         else if (act === 'ult_shadow') callbacks.onGrantUltimate('ult_shadow_freeze');
+        else if (act === 'ult_gambler') callbacks.onGrantUltimate('ult_gambler_wheel');
+        else if (act === 'ult_notary') callbacks.onGrantUltimate('ult_notary_seize');
+        else if (act === 'ult_soul') callbacks.onGrantUltimate('ult_soul_salvation');
+        else if (act === 'ult_crow') callbacks.onGrantUltimate('ult_crow_flock');
         else if (act === 'cast_ult') callbacks.onActivateUltimate();
         else if (act === 'frenzy') callbacks.onToggleFrenzy();
         else if (act === 'heal') callbacks.onRefuelFire();
@@ -465,8 +598,13 @@ export class HudOverlay {
         else if (act === 'restart') callbacks.onRestart();
         else if (act === 'npc_ash') callbacks.onSpawnNpc('npc_ash');
         else if (act === 'npc_shadow') callbacks.onSpawnNpc('npc_shadow');
+        else if (act === 'npc_gambler') callbacks.onSpawnNpc('npc_gambler');
+        else if (act === 'npc_notary') callbacks.onSpawnNpc('npc_notary');
+        else if (act === 'npc_soul') callbacks.onSpawnNpc('npc_soul');
+        else if (act === 'npc_crow') callbacks.onSpawnNpc('npc_crow');
         else if (act === 'npc_solo') callbacks.onSpawnNpc('solo');
         else if (act === 'spawn_ranged') callbacks.onSpawnEnemy('ranged');
+        else if (act === 'spawn_stealth') callbacks.onSpawnEnemy('stealth');
         else if (act === 'spawn_elite') callbacks.onSpawnEnemy('elite');
       });
     });
@@ -477,6 +615,12 @@ export class HudOverlay {
         if (id) callbacks.onGrantUpgrade(id);
       });
     });
+
+    this.refreshEndlessUnlockButton();
+  }
+
+  public isBlockingModalOpen(): boolean {
+    return this.codexOpen || this.endlessOpen;
   }
 
   public toggleDebugDrawer(): void {
@@ -487,24 +631,148 @@ export class HudOverlay {
     }
   }
 
+  public toggleCodexModal(force?: boolean): void {
+    this.codexOpen = force !== undefined ? force : !this.codexOpen;
+    if (this.codexOpen) {
+      this.endlessOpen = false;
+      this.endlessModalEl.classList.remove('is-open');
+      this.renderCodexContent();
+    }
+    this.codexModalEl.classList.toggle('is-open', this.codexOpen);
+  }
+
+  public toggleEndlessModal(force?: boolean): void {
+    const meta = loadMetaProgression();
+    if ((force === undefined || force === true) && meta.unlockedEndings.length === 0) {
+      return;
+    }
+    this.endlessOpen = force !== undefined ? force : !this.endlessOpen;
+    if (this.endlessOpen) {
+      this.codexOpen = false;
+      this.codexModalEl.classList.remove('is-open');
+      this.renderEndlessLoadoutContent();
+    }
+    this.endlessModalEl.classList.toggle('is-open', this.endlessOpen);
+  }
+
+  public refreshEndlessUnlockButton(): void {
+    const meta = loadMetaProgression();
+    const unlocked = meta.unlockedEndings.length > 0;
+    this.endlessBtnEl.disabled = !unlocked;
+    this.endlessBtnEl.title = unlocked
+      ? 'Mở bảng chọn Trợ Thủ & Vũ Khí để chơi Chế độ Bất Tận'
+      : 'Hoàn thành 1 Ending bất kỳ (hoặc Mở khóa All trong F1) để mở Endless Mode';
+  }
+
+  private renderCodexContent(): void {
+    const meta = loadMetaProgression();
+    const endingsHtml = ALL_ENDING_IDS.map((eid) => {
+      const def = ENDING_DEFINITIONS[eid];
+      const unlocked = meta.unlockedEndings.includes(eid);
+      return `
+        <div class="codex-item ${unlocked ? 'is-unlocked' : 'is-locked'}">
+          <strong>${unlocked ? def.title : `Ending #${def.endingNumber} • ???`}</strong>
+          <span>${unlocked ? def.rewardHint : 'Chưa mở khóa — Hãy thử nhánh hợp đồng tương ứng.'}</span>
+        </div>
+      `;
+    }).join('');
+
+    const npcsHtml = NPC_UNLOCK_ORDER.map((nid) => {
+      const ult = ULTIMATE_BY_NPC[nid];
+      const unlocked = meta.unlockedNpcs.includes(nid);
+      return `
+        <div class="codex-item ${unlocked ? 'is-unlocked' : 'is-locked'}">
+          <strong>${unlocked ? `${ult.icon} ${ult.npcName}` : '🔒 NPC Bí Ẩn'}</strong>
+          <span>${unlocked ? ult.companionDesc : 'Hoàn thành thêm Ending để mở khóa.'}</span>
+        </div>
+      `;
+    }).join('');
+
+    this.codexBodyEl.innerHTML = `
+      <div class="codex-summary">
+        <span>🏆 Ending: <strong>${meta.unlockedEndings.length}/${TOTAL_ENDINGS_COUNT}</strong></span>
+        <span>🟡 NPC: <strong>${meta.unlockedNpcs.length}/6</strong></span>
+        <span>✨ Cổ vật đã gặp: <strong>${meta.discoveredUpgrades.length}/28</strong></span>
+        <span>♾️ Kỷ lục Bất Tận: <strong>Đêm ${meta.bestEndlessNight}</strong></span>
+      </div>
+      <div class="debug-section-title" style="margin-top: 10px">📜 9 Kết Thúc (Endings)</div>
+      <div class="codex-grid">${endingsHtml}</div>
+      <div class="debug-section-title" style="margin-top: 12px">🟡 6 Đối Tác Chợ Đêm</div>
+      <div class="codex-grid">${npcsHtml}</div>
+    `;
+  }
+
+  private renderEndlessLoadoutContent(): void {
+    const meta = loadMetaProgression();
+
+    const noneActive = this.selectedCompanion === null ? 'is-selected' : '';
+    const companionsHtml =
+      `<button class="loadout-card ${noneActive}" data-pick-comp="">
+        <strong>🚫 Không dùng Trợ Thủ</strong>
+        <span>Thử thách thuần túy</span>
+      </button>` +
+      NPC_UNLOCK_ORDER.map((nid) => {
+        const metaUlt = ULTIMATE_BY_NPC[nid];
+        const endingId = `end_${nid}` as keyof typeof ENDING_DEFINITIONS;
+        const unlocked = meta.unlockedEndings.includes(endingId) || meta.unlockedNpcs.includes(nid);
+        const sel = this.selectedCompanion === nid ? 'is-selected' : '';
+        return `
+          <button class="loadout-card ${sel} ${unlocked ? '' : 'is-locked'}" data-pick-comp="${nid}" ${unlocked ? '' : 'disabled'}>
+            <strong>${metaUlt.icon} ${metaUlt.npcName}</strong>
+            <span>${unlocked ? metaUlt.companionDesc : `Mở bằng Ending #${ENDING_DEFINITIONS[endingId].endingNumber}`}</span>
+          </button>
+        `;
+      }).join('');
+
+    this.endlessCompanionsEl.innerHTML = companionsHtml;
+    this.endlessCompanionsEl.querySelectorAll<HTMLButtonElement>('[data-pick-comp]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const v = btn.dataset.pickComp;
+        this.selectedCompanion = v ? (v as PartnerNpcId) : null;
+        this.renderEndlessLoadoutContent();
+      });
+    });
+
+    this.endlessWeaponsEl.innerHTML = ENDLESS_WEAPONS.map((w) => {
+      const unlocked = !w.requiredEnding || meta.unlockedEndings.includes(w.requiredEnding);
+      const sel = this.selectedWeapon === w.id ? 'is-selected' : '';
+      return `
+        <button class="loadout-card ${sel} ${unlocked ? '' : 'is-locked'}" data-pick-weap="${w.id}" ${unlocked ? '' : 'disabled'}>
+          <strong>${w.icon} ${w.name}</strong>
+          <span>${w.desc}</span>
+        </button>
+      `;
+    }).join('');
+    this.endlessWeaponsEl.querySelectorAll<HTMLButtonElement>('[data-pick-weap]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.selectedWeapon = btn.dataset.pickWeap as EndlessWeaponId;
+        this.renderEndlessLoadoutContent();
+      });
+    });
+  }
+
   private refreshDebugMetaText(): void {
     const meta = loadMetaProgression();
-    this.debugMetaEl.textContent = `💾 Save: Đã mở ${meta.unlockedEndings.length}/${MVP_TOTAL_ENDINGS} Ending MVP (${meta.runsCompleted} ca hoàn thành)`;
+    this.debugMetaEl.textContent = `💾 Save: ${meta.unlockedEndings.length}/${TOTAL_ENDINGS_COUNT} Ending • ${meta.unlockedNpcs.length}/6 NPC • Best Bất Tận: Đêm ${meta.bestEndlessNight}`;
   }
 
   public update(
     world: GameWorldState,
     npcScreen: ScreenProjection | null,
     barkScreen: ScreenProjection | null,
+    gamepadConnected = false,
   ): void {
+    this.gamepadPillEl.style.display = gamepadConnected ? 'inline-block' : 'none';
     const preset = getAtmosphereForNight(world.runState.currentNight);
+    const endlessPrefix = world.runState.isEndless ? '♾️ ' : '';
+
     if (world.phase === 'NIGHT_6_CONTRACT') {
       this.nightLabelEl.textContent = 'Cuối Đêm 6 • Sự Kiện Ký Hợp Đồng Độc Quyền (Lửa tạm dừng)';
     } else if (world.phase === 'BOSS_FIGHT') {
-      this.nightLabelEl.textContent = 'Đêm 8 (Boss Cuối) • Thanh Tra Nợ — Nhật Thực Tím';
+      this.nightLabelEl.textContent = `${endlessPrefix}Đêm ${world.runState.currentNight} (Boss) • ${world.boss?.name ?? 'Thanh Tra Nợ'}`;
     } else {
       const remainNight = Math.max(0, Math.ceil(world.nightDuration - world.nightTimer));
-      this.nightLabelEl.textContent = `Đêm ${world.runState.currentNight} (${remainNight}s) • ${preset.label}`;
+      this.nightLabelEl.textContent = `${endlessPrefix}Đêm ${world.runState.currentNight} (${remainNight}s) • ${preset.label}`;
     }
 
     const firePct = Math.max(0, Math.min(100, Math.round(world.runState.fireLevel)));
@@ -521,8 +789,11 @@ export class HudOverlay {
       Math.min(100, ((maxDashCd - world.player.dashCooldown) / maxDashCd) * 100),
     );
     this.dashBarEl.style.width = `${dashReadyPct}%`;
-    this.dashValueEl.textContent =
-      world.player.dashCooldown <= 0 ? 'Sẵn sàng' : `${world.player.dashCooldown.toFixed(1)}s`;
+    this.dashValueEl.textContent = world.nightModifiers.noDash
+      ? 'Bị khóa (Đêm này)'
+      : world.player.dashCooldown <= 0
+        ? 'Sẵn sàng'
+        : `${world.player.dashCooldown.toFixed(1)}s`;
 
     // Ultimate Bar
     if (world.runState.activeUltimateId) {
@@ -541,9 +812,11 @@ export class HudOverlay {
       this.ultBlockEl.style.display = 'none';
     }
 
-    this.hpValueEl.textContent = Array.from({ length: world.runState.maxHp }, (_, idx) =>
-      idx < world.runState.hp ? '♥' : '♡',
-    ).join(' ');
+    this.hpValueEl.textContent = world.hideHpBar
+      ? '❓ ❓ ❓ (Ẩn bởi Gói Nợ)'
+      : Array.from({ length: world.runState.maxHp }, (_, idx) =>
+          idx < world.runState.hp ? '♥' : '♡',
+        ).join(' ');
     this.killsValueEl.textContent = String(world.killsCount);
     this.soldValueEl.textContent = `${Math.round(world.runState.totalFireSold)}%`;
 
@@ -574,13 +847,43 @@ export class HudOverlay {
 
     this.godModeBtnEl.classList.toggle('is-active', world.godMode);
 
-    // Night 8 Boss HUD + Ending 9 Prompt
+    // u_6_4 Recycle 3-Choice Modal
+    if (world.pendingRecycleChoices) {
+      this.recycleModalEl.classList.add('is-open');
+      const rSig = world.pendingRecycleChoices.map((u) => u.id).join(',');
+      if (rSig !== this.lastRecycleSignature) {
+        this.lastRecycleSignature = rSig;
+        this.recycleGridEl.innerHTML = world.pendingRecycleChoices
+          .map(
+            (u) => `
+              <button class="solo-pick-btn" data-recycle-pick="${u.id}">
+                <strong>${u.icon} ${u.name} (${u.npcName})</strong>
+                <span>${u.shortDesc}</span>
+              </button>
+            `,
+          )
+          .join('');
+        this.recycleGridEl
+          .querySelectorAll<HTMLButtonElement>('[data-recycle-pick]')
+          .forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const id = btn.dataset.recyclePick;
+              if (id) this.callbacks.onChooseRecycleUpgrade(id);
+            });
+          });
+      }
+    } else {
+      this.recycleModalEl.classList.remove('is-open');
+      this.lastRecycleSignature = '';
+    }
+
+    // Night 8+ Boss HUD
     if (world.phase === 'BOSS_FIGHT' && world.boss) {
       this.bossHudEl.style.display = 'flex';
       this.bossTitleEl.textContent =
         world.boss.phase === 2
-          ? '⚡ THANH TRA NỢ (PHASE 2: KIỂM TOÁN KHẨN CẤP)'
-          : '👔 THANH TRA NỢ — TẬP ĐOÀN ÂM PHỦ';
+          ? `⚡ ${world.boss.name.toUpperCase()} (PHASE 2: KIỂM TOÁN KHẨN CẤP)`
+          : `👔 ${world.boss.name.toUpperCase()} — TẬP ĐOÀN ÂM PHỦ`;
       const curHp = Math.max(0, Math.ceil(world.boss.hp));
       this.bossHpTextEl.textContent = `${curHp} / ${world.boss.maxHp}`;
       this.bossHpFillEl.style.width = `${Math.max(0, (world.boss.hp / world.boss.maxHp) * 100)}%`;
@@ -589,7 +892,7 @@ export class HudOverlay {
       this.bossHudEl.style.display = 'none';
     }
 
-    // Night 6 Exclusive Contract Dock
+    // Night 6 Exclusive Contract Dock (up to 3 NPCs + Solo)
     if (world.phase === 'NIGHT_6_CONTRACT' && world.contractState) {
       this.contractDockEl.style.display = 'flex';
       const sig = JSON.stringify({
@@ -628,6 +931,7 @@ export class HudOverlay {
             )
             .join('');
 
+          const soloKey = world.contractState.candidates.length + 1;
           const soloCardHtml = `
             <div class="contract-card contract-card--solo ${world.contractState.playerNearSolo ? 'is-near' : ''}">
               <div class="contract-card-top">
@@ -640,12 +944,13 @@ export class HudOverlay {
                 <span>Chọn miễn phí 1 nâng cấp Bộ 0 Solo • Mở nhánh Ending 7 &amp; 8.</span>
               </div>
               <button class="contract-sign-btn contract-sign-btn--solo" data-open-solo="1">
-                [3] Xé Hợp Đồng &amp; Chọn Đồ Bộ 0
+                [${soloKey}] Xé Hợp Đồng &amp; Chọn Đồ Bộ 0
               </button>
             </div>
           `;
 
           this.contractCardsEl.innerHTML = cardsHtml + soloCardHtml;
+          this.contractCardsEl.style.gridTemplateColumns = `repeat(${world.contractState.candidates.length + 1}, minmax(0, 1fr))`;
 
           this.contractCardsEl
             .querySelectorAll<HTMLButtonElement>('[data-sign-npc]')
@@ -677,13 +982,18 @@ export class HudOverlay {
 
         this.npcNameEl.textContent = `🟡 ${offer.npcName}`;
         this.npcTimerEl.textContent = `⏳ ${timer.toFixed(1)}s`;
-        this.npcEquationEl.textContent = `[🔥 -${offer.fireCost}% Lửa] ➔ [${offer.icon} ${offer.name}]`;
+        const costText = offer.requiresRecycle
+          ? '♻️ Hủy 1 đồ cũ'
+          : `🔥 -${offer.fireCost}% Lửa`;
+        this.npcEquationEl.textContent = `[${costText}] ➔ [${offer.icon} ${offer.name}]`;
         this.npcDescEl.textContent = offer.shortDesc;
 
         if (playerInside) {
           this.npcHintEl.textContent = '🛡️ Đang trong Vòng Đình Chiến (An toàn khỏi quái!)';
           this.npcActionsEl.style.display = 'flex';
-          this.buyBtnEl.textContent = `[1] Mua: -${offer.fireCost}% Lửa`;
+          this.buyBtnEl.textContent = offer.requiresRecycle
+            ? `[1] Thanh lý 1 đồ cũ (${world.runState.ownedUpgrades.length} đang có)`
+            : `[1] Mua: -${offer.fireCost}% Lửa`;
           this.bargainBtnEl.textContent = `[2] Mặc cả: ${offer.bargainText}`;
         } else {
           this.npcHintEl.textContent = '👉 Bước vào vòng tròn VÀNG để giao dịch!';
@@ -717,7 +1027,6 @@ export class HudOverlay {
       this.offscreenArrowEl.style.display = 'none';
     }
 
-    // NPC Barking Bubble
     if (world.npcBark && barkScreen) {
       this.barkBubbleEl.style.display = 'block';
       this.barkBubbleEl.style.left = `${barkScreen.x}px`;
@@ -727,7 +1036,6 @@ export class HudOverlay {
       this.barkBubbleEl.style.display = 'none';
     }
 
-    // 5-second Debt Receipt Modal
     const showReceipt = world.phase === 'NIGHT_RECEIPT' && world.receiptState !== null;
     this.receiptModalEl.classList.toggle('is-open', showReceipt);
     if (showReceipt && world.receiptState) {
@@ -736,10 +1044,11 @@ export class HudOverlay {
       this.receiptKillsEl.textContent = String(world.receiptState.killsThisNight);
       this.receiptFeeEl.textContent = `${world.receiptState.feeAmount} xu (Trừ vào nợ)`;
       this.receiptSoldEl.textContent = `${Math.round(world.runState.totalFireSold)}%`;
-      const nextLabel =
-        world.receiptState.completedNight >= 7
-          ? 'Bước vào Trận Boss Đêm 8'
-          : `Sang Đêm ${world.receiptState.completedNight + 1}`;
+      const nextNight = world.receiptState.completedNight + 1;
+      const isBossNext =
+        (!world.runState.isEndless && world.receiptState.completedNight >= 7) ||
+        (world.runState.isEndless && nextNight % 8 === 0);
+      const nextLabel = isBossNext ? `Bước vào Trận Boss Đêm ${nextNight}` : `Sang Đêm ${nextNight}`;
       this.receiptSkipBtnEl.textContent = `${nextLabel} (${world.receiptState.timer.toFixed(1)}s) • Bấm [Space]`;
     }
 
@@ -749,28 +1058,30 @@ export class HudOverlay {
     if (showEnding && world.endingResult) {
       const res = world.endingResult;
       this.endingCardEl.classList.toggle('is-noir', res.isNoir);
-      this.endingBadgeEl.textContent = `${res.newlyUnlocked ? '✨ MỞ KHÓA MỚI • ' : ''}BỘ SƯU TẬP ENDING MVP: ${res.totalUnlockedCount} / ${MVP_TOTAL_ENDINGS}`;
+      const unlockNpcBadge = res.unlockedNewNpcName ? ` • Mở khóa NPC: ${res.unlockedNewNpcName}` : '';
+      this.endingBadgeEl.textContent = `${res.newlyUnlocked ? '✨ MỞ KHÓA MỚI • ' : ''}SỔ NỢ: ${res.totalUnlockedCount} / ${TOTAL_ENDINGS_COUNT} ENDING${unlockNpcBadge}`;
       this.endingTitleEl.textContent = res.title;
       this.endingSubtitleEl.textContent = res.subtitle;
       this.endingStoryEl.textContent = res.story;
-      const partnerLabel =
-        world.runState.contractedNPC === 'npc_ash'
-          ? 'Gã Buôn Tro'
-          : world.runState.contractedNPC === 'npc_shadow'
-            ? 'Bà Lão Khâu Bóng'
-            : 'Độc Hành (Solo)';
+      const partnerName =
+        world.runState.contractedNPC &&
+        world.runState.contractedNPC in ULTIMATE_BY_NPC
+          ? ULTIMATE_BY_NPC[world.runState.contractedNPC as PartnerNpcId].npcName
+          : 'Độc Hành (Solo)';
       this.endingStatsEl.innerHTML = `
-        <div><span>Nhánh Hợp Đồng:</span><strong>${partnerLabel}</strong></div>
+        <div><span>Nhánh Hợp Đồng:</span><strong>${partnerName}</strong></div>
         <div><span>Tổng % Lửa Đã Bán:</span><strong>${Math.round(world.runState.totalFireSold)}%</strong></div>
         <div><span>Quái &amp; Thanh Tra Đã Hạ:</span><strong>${world.killsCount}</strong></div>
         <div><span>Cổ Vật Đã Thu Thập:</span><strong>${world.runState.ownedUpgrades.length} món</strong></div>
       `;
       this.endingRewardEl.textContent = `🏆 ${res.rewardHint}`;
+      this.refreshEndlessUnlockButton();
     }
 
     this.gameOverEl.classList.toggle('is-open', world.isGameOver);
     if (world.isGameOver) {
-      this.gameOverReasonEl.textContent = `${world.gameOverReason ?? ''} • Sống sót tới Đêm ${world.runState.currentNight}, hạ ${world.killsCount} quái.`;
+      const endlessHint = world.runState.isEndless ? ' (Chế độ Bất Tận)' : '';
+      this.gameOverReasonEl.textContent = `${world.gameOverReason ?? ''} • Sống sót tới Đêm ${world.runState.currentNight}${endlessHint}, hạ ${world.killsCount} quái.`;
     }
   }
 }

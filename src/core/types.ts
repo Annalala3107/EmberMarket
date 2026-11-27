@@ -5,14 +5,45 @@ export type GamePhase =
   | 'BOSS_FIGHT'
   | 'ENDING';
 
-export type PartnerNpcId = 'npc_ash' | 'npc_shadow';
-export type UltimateId = 'ult_ash_meteor' | 'ult_shadow_freeze';
+export type PartnerNpcId =
+  | 'npc_ash'
+  | 'npc_shadow'
+  | 'npc_gambler'
+  | 'npc_notary'
+  | 'npc_soul'
+  | 'npc_crow';
+
+export type TraderNpcId = 'solo' | PartnerNpcId;
+
+export type UltimateId =
+  | 'ult_ash_meteor'
+  | 'ult_shadow_freeze'
+  | 'ult_gambler_wheel'
+  | 'ult_notary_seize'
+  | 'ult_soul_salvation'
+  | 'ult_crow_flock';
+
 export type EndingId =
   | 'end_npc_ash'
   | 'end_npc_shadow'
+  | 'end_npc_gambler'
+  | 'end_npc_notary'
+  | 'end_npc_soul'
+  | 'end_npc_crow'
   | 'end_solo'
   | 'end_greed'
   | 'end_quit';
+
+export type EndlessWeaponId =
+  | 'default'
+  | 'weapon_cup'
+  | 'weapon_unstable_bag'
+  | 'weapon_noir_frenzy';
+
+export interface EndlessLoadout {
+  companionNpcId: PartnerNpcId | null;
+  startingWeaponId: EndlessWeaponId;
+}
 
 export interface Vec2 {
   x: number;
@@ -30,6 +61,8 @@ export interface PlayerRunState {
   contractedNPC: string | null;
   activeUltimateId: string | null;
   soldFinalFireToBoss: boolean;
+  isEndless: boolean;
+  endlessLoadout: EndlessLoadout;
 }
 
 export interface PlayerBody {
@@ -41,7 +74,7 @@ export interface PlayerBody {
   isMoving: boolean;
 }
 
-export type EnemyKind = 'grunt' | 'thief' | 'ranged' | 'elite';
+export type EnemyKind = 'grunt' | 'thief' | 'ranged' | 'elite' | 'stealth';
 
 export interface EnemyEntity {
   id: number;
@@ -56,6 +89,7 @@ export interface EnemyEntity {
   attackTimer: number;
   slowTimer: number;
   freezeTimer: number;
+  stealthPhase: number;
 }
 
 export interface EnemyProjectile {
@@ -76,8 +110,10 @@ export interface SoulWoodEntity {
 export type BargainPenaltyKind =
   | 'spawn_elite'
   | 'spawn_ranged'
+  | 'spawn_stealth'
   | 'enemy_haste_night'
   | 'enemy_haste_perm'
+  | 'enemy_haste_30s'
   | 'fire_drain_perm'
   | 'range_down_night'
   | 'damage_down_night'
@@ -85,23 +121,38 @@ export type BargainPenaltyKind =
   | 'small_wood_pickup'
   | 'dash_cd_up'
   | 'lose_hp_1'
-  | 'move_speed_down';
+  | 'move_speed_down'
+  | 'move_speed_down_night'
+  | 'double_next_wave'
+  | 'enemy_dodge_10'
+  | 'next_hit_double_50'
+  | 'light_down_20'
+  | 'light_down_15'
+  | 'max_hp_down_1'
+  | 'enemy_attack_fast_20'
+  | 'no_dash_night'
+  | 'no_knockback'
+  | 'base_dmg_down_10'
+  | 'dash_speed_down_15'
+  | 'vuln_extra_10'
+  | 'skip_next_receipt';
 
 export interface UpgradeOffer {
   id: string;
-  npcId: 'solo' | 'npc_ash' | 'npc_shadow';
+  npcId: TraderNpcId;
   npcName: string;
   icon: string;
   name: string;
   shortDesc: string;
   fireCost: number;
+  requiresRecycle?: boolean;
   bargainText: string;
   bargainPenalty: BargainPenaltyKind;
 }
 
 export interface NpcTraderEntity {
   id: number;
-  npcId: 'solo' | 'npc_ash' | 'npc_shadow';
+  npcId: TraderNpcId;
   pos: Vec2;
   truceRadius: number;
   timer: number;
@@ -207,6 +258,7 @@ export interface EndingResultState {
   rewardHint: string;
   isNoir: boolean;
   newlyUnlocked: boolean;
+  unlockedNewNpcName: string | null;
   totalUnlockedCount: number;
 }
 
@@ -216,6 +268,8 @@ export interface NightScopedModifiers {
   rangeMult: number;
   damageMult: number;
   enemySpeedMult: number;
+  playerSpeedMult: number;
+  noDash: boolean;
 }
 
 export interface WorldInput {
@@ -252,21 +306,52 @@ export interface GameWorldState {
   nightKillsCount: number;
   receiptState: NightReceiptState | null;
   contractState: Night6ContractState | null;
+  pendingRecycleChoices: UpgradeOffer[] | null;
   boss: BossEntity | null;
   canSellFinalFire: boolean;
   endingResult: EndingResultState | null;
   enemySpawnTimer: number;
   npcSpawnTimer: number;
   enemySpeedMultiplier: number;
+  tempEnemyHasteTimer: number;
   fireDrainMultiplier: number;
   playerSpeedPenalty: number;
   dashCooldownBonus: number;
+  dashSpeedMultiplier: number;
   smallWoodPenaltyCount: number;
   woodBlockTimer: number;
   willpowerCooldown: number;
   reviveUsed: boolean;
   skipStreak: number;
   nightModifiers: NightScopedModifiers;
+  gamblerDmgBoostTimer: number;
+  gamblerSpeedBoostTimer: number;
+  gamblerBrickCount: number;
+  gamblerJackpotCount: number;
+  hideHpBar: boolean;
+  doubleNextWave: boolean;
+  enemyDodgeChance: number;
+  nextHitDoubleRisk: boolean;
+  lightRadiusPenalty: number;
+  enemyAttackSpeedMult: number;
+  bloodPenBonusDmg: number;
+  noKnockback: boolean;
+  baseDamagePenalty: number;
+  soulShieldCooldown: number;
+  soulShieldReady: boolean;
+  salvationLightTimer: number;
+  crowFlockTimer: number;
+  crowFlockTickTimer: number;
+  crowTalonStacks: number;
+  vultureBuffStacks: number;
+  vultureBuffTimer: number;
+  extraDamageRiskChance: number;
+  skipNextReceiptFlag: boolean;
+  companionPos: Vec2;
+  companionActionTimer: number;
+  companionAtkBoostTimer: number;
+  companionShieldCooldown: number;
+  companionShieldReady: boolean;
   orbitAngle: number;
   orbitHitCooldowns: Record<number, number>;
   dashTrailNodes: Array<{ id: number; pos: Vec2; timer: number }>;

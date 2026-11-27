@@ -393,6 +393,149 @@ export function createSoloNpcSprite(): THREE.CanvasTexture {
   return textureFromGrid(grid, palette);
 }
 
+/** 🟡 NPC 3: KẺ ĐÁNH CƯỢC (npc_gambler — Mặt nạ cười/khóc vàng đỏ & áo choàng) */
+export function createGamblerNpcSprite(): THREE.CanvasTexture {
+  const palette: Palette = {
+    o: '#1a0b12',
+    Y: '#facc15',
+    w: '#f8fafc',
+    r: '#ef4444',
+    d: '#881337',
+    e: '#0f172a',
+  };
+
+  const grid = [
+    '.....oooooooo.....',
+    '....oYYYYYYYYo....',
+    '....oYwwwwrrYo....',
+    '....oYwewryeyo....',
+    '....oYwwwwrrYo....',
+    '...ooYYYYYYYYoo...',
+    '..oYYddddddddYYo..',
+    '.oYYYdddYYdddYYYo.',
+    '.oYYYdddYYdddYYYo.',
+    '..oYYddddddddYYo..',
+    '...oYYddddddYYo...',
+    '...oYYddddddYYo...',
+    '....oyy....yyo....',
+    '....ooo....ooo....',
+  ];
+
+  return textureFromGrid(grid, palette);
+}
+
+/** 🟡 NPC 4: CÔNG CHỨNG VIÊN MA (npc_notary — Vest cũ, đầu là chiếc cân công lý vàng) */
+export function createNotaryNpcSprite(): THREE.CanvasTexture {
+  const palette: Palette = {
+    o: '#111827',
+    Y: '#fde047',
+    y: '#ca8a04',
+    V: '#334155',
+    v: '#1e293b',
+    w: '#f1f5f9',
+  };
+
+  const grid = [
+    '.......oooo.......',
+    '..ooooYYYYYYoooo..',
+    '.oYYYYoYYYYoYYYYo.',
+    '.oYYYY..YY..YYYYo.',
+    '..oooo..YY..oooo..',
+    '......ooYYoo......',
+    '...oooVVwwVVooo...',
+    '..oVVVVVwwVVVVVo..',
+    '..oVVVVVwwVVVVVo..',
+    '..oVVVVVVVVVVVVo..',
+    '...oVVVVVVVVVVo...',
+    '...oVVVVVVVVVVo...',
+    '....ovv....vvo....',
+    '....ooo....ooo....',
+  ];
+
+  return textureFromGrid(grid, palette);
+}
+
+/** 🟡 NPC 5: LINH HỒN LẠC LỐI (npc_soul — Trắng mờ vàng dịu, không mặt, bay lơ lửng) */
+export function createSoulNpcSprite(): THREE.CanvasTexture {
+  const palette: Palette = {
+    o: '#1e293b',
+    w: '#f8fafc',
+    c: '#bae6fd',
+    Y: '#fef08a',
+  };
+
+  const grid = [
+    '.....oooooo.....',
+    '...ooccccccOo...',
+    '..ocwwwwwwwwco..',
+    '..ocwwwwwwwwco..',
+    '..ocwwYYYYwwco..',
+    '..ocwwwwwwwwco..',
+    '...ocwwwwwwco...',
+    '...oocwwwwcoo...',
+    '....ocwwwwco....',
+    '....ocw..wco....',
+    '.....oo..oo.....',
+  ];
+
+  return textureFromGrid(grid, palette);
+}
+
+/** 🟡 NPC 6: CON QUẠ THU NỢ (npc_crow — Quạ đen đội mũ chóp vàng) */
+export function createCrowNpcSprite(): THREE.CanvasTexture {
+  const palette: Palette = {
+    o: '#09090b',
+    B: '#27272a',
+    Y: '#facc15',
+    y: '#eab308',
+    w: '#fef08a',
+  };
+
+  const grid = [
+    '.....ooooooo.....',
+    '....oBBBBBBBo....',
+    '....oYYYYYYYo....',
+    '..oooBBBBBBBooo..',
+    '...ooBBBBBBBoo...',
+    '...oBBBwBYYYYo...',
+    '...oBBBBBBBBBo...',
+    '..oBBBBBBBBBBBo..',
+    '..oBBBBBBBBBBBo..',
+    '...oBBBBBBBBBo...',
+    '....oBBBBBBBo....',
+    '.....oyy..yyo....',
+    '.....ooo..ooo....',
+  ];
+
+  return textureFromGrid(grid, palette);
+}
+
+/** 👻 QUÁI TÀNG HÌNH (Stealth — Bộ 5 Bargain / Đêm 5+) */
+export function createStealthSprite(flashWhite = false): THREE.CanvasTexture {
+  const palette: Palette = flashWhite
+    ? { o: '#ffffff', P: '#ffffff', L: '#ffffff', e: '#ffffff' }
+    : {
+        o: '#1e1b4b',
+        P: '#6366f1',
+        L: '#a5b4fc',
+        e: '#f43f5e',
+      };
+
+  const grid = [
+    '....oooooooo....',
+    '...oLLPPPPPPo...',
+    '..oLLPPPPPPPPo..',
+    '..oLPeePPeePPo..',
+    '..oLPPPPPPPPPo..',
+    '..oLPPPPPPPPPo..',
+    '...oLPPPPPPPo...',
+    '...oLP.PP.PPo...',
+    '....oo.oo.oo....',
+  ];
+
+  return textureFromGrid(grid, palette);
+}
+
 /** Đạn quái đánh xa & Boss (Hình cầu pixel đỏ tím) */
 export function createProjectileSprite(): THREE.CanvasTexture {
   const palette: Palette = {
