@@ -330,9 +330,9 @@ export class ArenaScene {
     this.scene.add(this.playerRoot);
 
     this.orbitGroup = new THREE.Group();
-    const orb1 = createBillboardStandee(this.woodTex, 0.75, 0.75, true);
+    const orb1 = createBillboardStandee(this.meteorTex, 0.78, 0.78, true);
     orb1.position.set(2.15, 0.35, 0);
-    const orb2 = createBillboardStandee(this.woodTex, 0.75, 0.75, true);
+    const orb2 = createBillboardStandee(this.meteorTex, 0.78, 0.78, true);
     orb2.position.set(-2.15, 0.35, 0);
     this.orbitGroup.add(orb1, orb2);
     this.orbitGroup.visible = false;
@@ -572,9 +572,12 @@ export class ArenaScene {
     this.orbitGroup.visible = hasOrbit;
     if (hasOrbit) {
       this.orbitGroup.position.set(world.player.pos.x, 0, world.player.pos.z);
-      this.orbitGroup.rotation.y = -world.orbitAngle;
-      for (const child of this.orbitGroup.children) {
-        child.quaternion.copy(this.camera.quaternion);
+      const orbDist = 2.15;
+      for (let idx = 0; idx < this.orbitGroup.children.length; idx++) {
+        const child = this.orbitGroup.children[idx];
+        const a = world.orbitAngle + idx * Math.PI;
+        child.position.set(Math.cos(a) * orbDist, 0.35, Math.sin(a) * orbDist);
+        this.alignBillboard(child, 1, t * 4, 1);
       }
     }
 
@@ -663,17 +666,32 @@ export class ArenaScene {
 
     for (const [id, entry] of this.enemyGroups.entries()) {
       if (!activeIds.has(id)) {
-        this.scene.remove(entry.root);
+        this.disposeObjectGroup(entry.root);
         this.enemyGroups.delete(id);
       }
     }
+  }
+
+  private disposeObjectGroup(group: THREE.Object3D): void {
+    this.scene.remove(group);
+    group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) {
+          obj.material.forEach((m) => m.dispose());
+        } else {
+          obj.material.dispose();
+        }
+        obj.customDistanceMaterial?.dispose();
+      }
+    });
   }
 
   private syncBoss(world: GameWorldState, t: number): void {
     const boss = world.boss;
     if (!boss) {
       if (this.bossGroup) {
-        this.scene.remove(this.bossGroup);
+        this.disposeObjectGroup(this.bossGroup);
         this.bossGroup = null;
         this.bossStandee = null;
       }
@@ -785,7 +803,7 @@ export class ArenaScene {
   private syncNight6Contract(world: GameWorldState, t: number): void {
     if (world.phase !== 'NIGHT_6_CONTRACT' || !world.contractState) {
       if (this.contractGroup) {
-        this.scene.remove(this.contractGroup);
+        this.disposeObjectGroup(this.contractGroup);
         this.contractGroup = null;
         this.contractStandees.clear();
       }
@@ -900,6 +918,8 @@ export class ArenaScene {
     for (const [id, standee] of this.woodStandees.entries()) {
       if (!activeIds.has(id)) {
         this.scene.remove(standee);
+        standee.geometry.dispose();
+        (standee.material as THREE.Material).dispose();
         this.woodStandees.delete(id);
       }
     }
@@ -908,7 +928,7 @@ export class ArenaScene {
   private syncNpc(world: GameWorldState, t: number): void {
     if (!world.activeNpc) {
       if (this.npcGroup) {
-        this.scene.remove(this.npcGroup);
+        this.disposeObjectGroup(this.npcGroup);
         this.npcGroup = null;
         this.npcStandee = null;
         this.currentNpcKind = null;
@@ -921,7 +941,7 @@ export class ArenaScene {
     }
 
     if (this.npcGroup && this.currentNpcKind !== world.activeNpc.npcId) {
-      this.scene.remove(this.npcGroup);
+      this.disposeObjectGroup(this.npcGroup);
       this.npcGroup = null;
       this.npcStandee = null;
     }

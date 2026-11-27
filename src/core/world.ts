@@ -1022,7 +1022,7 @@ export function completeRunWithEnding(
 }
 
 export function enterNightReceipt(world: GameWorldState): void {
-  if (world.isGameOver || world.phase === 'NIGHT_RECEIPT') return;
+  if (world.isGameOver || world.phase === 'NIGHT_RECEIPT' || world.phase === 'ENDING') return;
   const entry = pickRandomReceipt(world.runState.currentNight, world.killsCount);
   world.phase = 'NIGHT_RECEIPT';
   world.enemies = [];
@@ -1069,6 +1069,19 @@ export function jumpToNight(world: GameWorldState, targetNight: number): void {
   world.endingResult = null;
   world.isGameOver = false;
   world.gameOverReason = null;
+  world.activeNpc = null;
+  world.npcBark = null;
+  world.woods = [];
+  world.meteors = [];
+  world.dashTrailNodes = [];
+  world.shadowZones = [];
+  if (world.runState.fireLevel <= 0) {
+    world.runState.fireLevel = 100;
+  }
+  if (world.runState.hp <= 0) {
+    world.runState.hp = world.runState.maxHp;
+  }
+  world.runState.soldFinalFireToBoss = false;
 
   if (targetNight === 6) {
     enterNight6Contract(world);

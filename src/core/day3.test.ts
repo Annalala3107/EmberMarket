@@ -10,10 +10,12 @@ import {
   enterNight6Contract,
   enterNightReceipt,
   grantUltimateForDebug,
+  jumpToNight,
   sellFinalFireToBoss,
   signNight6Contract,
   skipNightReceipt,
   spawnEnemy,
+  spawnNpcTrader,
   stepWorld,
   tryActivateUltimate,
 } from './world.ts';
@@ -200,5 +202,14 @@ describe('Day 3 MVP: Night 6 Contract, Ultimates, Night 8 Boss & Endings', () =>
     const saved = loadMetaProgression(mockStore);
     expect(saved.unlockedEndings).toContain('end_quit');
     expect(saved.runsCompleted).toBe(1);
+
+    // Jumping back to Night 1 via Debug after Ending 9 should cleanly restore fire & clear stale state
+    spawnNpcTrader(quitWorld, 'npc_ash');
+    jumpToNight(quitWorld, 1);
+    expect(quitWorld.phase).toBe('COMBAT');
+    expect(quitWorld.runState.fireLevel).toBe(100);
+    expect(quitWorld.runState.soldFinalFireToBoss).toBe(false);
+    expect(quitWorld.activeNpc).toBeNull();
+    expect(quitWorld.endingResult).toBeNull();
   });
 });

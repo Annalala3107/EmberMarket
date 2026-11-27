@@ -482,6 +482,14 @@ export class HudOverlay {
   public toggleDebugDrawer(): void {
     this.debugOpen = !this.debugOpen;
     this.debugDrawerEl.classList.toggle('is-open', this.debugOpen);
+    if (this.debugOpen) {
+      this.refreshDebugMetaText();
+    }
+  }
+
+  private refreshDebugMetaText(): void {
+    const meta = loadMetaProgression();
+    this.debugMetaEl.textContent = `💾 Save: Đã mở ${meta.unlockedEndings.length}/${MVP_TOTAL_ENDINGS} Ending MVP (${meta.runsCompleted} ca hoàn thành)`;
   }
 
   public update(
@@ -565,10 +573,6 @@ export class HudOverlay {
     }
 
     this.godModeBtnEl.classList.toggle('is-active', world.godMode);
-    if (this.debugOpen) {
-      const meta = loadMetaProgression();
-      this.debugMetaEl.textContent = `💾 Save: Đã mở ${meta.unlockedEndings.length}/${MVP_TOTAL_ENDINGS} Ending MVP (${meta.runsCompleted} ca hoàn thành)`;
-    }
 
     // Night 8 Boss HUD + Ending 9 Prompt
     if (world.phase === 'BOSS_FIGHT' && world.boss) {

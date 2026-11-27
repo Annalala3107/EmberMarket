@@ -106,6 +106,11 @@ function bootstrap(): void {
       return;
     }
 
+    if (event.code === 'KeyR') {
+      restartRun();
+      return;
+    }
+
     if (world.phase === 'NIGHT_RECEIPT' && event.code === 'Space') {
       event.preventDefault();
       skipNightReceipt(world);
@@ -156,8 +161,6 @@ function bootstrap(): void {
       handleTrade('BARGAIN');
     } else if (event.code === 'Digit3') {
       handleTrade('LEAVE');
-    } else if (event.code === 'KeyR') {
-      restartRun();
     }
   };
 
