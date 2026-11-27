@@ -77,7 +77,6 @@ export function clampPlayerToArena(pos: Vec2): Vec2 {
   let { x, z } = pos;
   const distFromCenter = Math.hypot(x, z);
 
-  // Prevent walking directly through the burning campfire core.
   if (distFromCenter < CAMPFIRE_COLLISION_RADIUS) {
     if (distFromCenter <= 1e-6) {
       return { x: 0, z: CAMPFIRE_COLLISION_RADIUS };
@@ -103,6 +102,7 @@ export function stepPlayerMovement(
   body: PlayerBody,
   moveInput: Vec2,
   dt: number,
+  speedMultiplier = 1.0,
 ): PlayerBody {
   const safeDt = Math.max(0, dt);
   const normalized = normalizeMoveInput(moveInput);
@@ -110,9 +110,10 @@ export function stepPlayerMovement(
   const isDashing = body.dashTimer > 0;
   const nextDashTimer = Math.max(0, body.dashTimer - safeDt);
 
+  const moveSpeed = PLAYER_BASE_SPEED * speedMultiplier;
   const velocity = isDashing
     ? { x: body.dashDir.x * DASH_SPEED, z: body.dashDir.z * DASH_SPEED }
-    : { x: normalized.x * PLAYER_BASE_SPEED, z: normalized.z * PLAYER_BASE_SPEED };
+    : { x: normalized.x * moveSpeed, z: normalized.z * moveSpeed };
 
   const rawNextPos: Vec2 = {
     x: body.pos.x + velocity.x * safeDt,

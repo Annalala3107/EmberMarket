@@ -1,11 +1,13 @@
 import './style.css';
+import type { TradeChoice, Vec2 } from './core/types.ts';
 import {
-  createInitialPlayerBody,
-  createInitialRunState,
-  stepPlayerMovement,
-  triggerDash,
-} from './core/movement.ts';
-import type { Vec2 } from './core/types.ts';
+  createInitialWorld,
+  resolveNpcTrade,
+  spawnEnemyWave,
+  spawnNpcTrader,
+  stepWorld,
+  tryPlayerDash,
+} from './core/world.ts';
 import { ArenaScene } from './render/ArenaScene.ts';
 import { HudOverlay } from './ui/HudOverlay.ts';
 
@@ -15,11 +17,13 @@ function bootstrap(): void {
     throw new Error('Missing #app root element');
   }
 
-  const runState = createInitialRunState();
-  let playerBody = createInitialPlayerBody();
-
+  let world = createInitialWorld();
   const arenaScene = new ArenaScene(app);
-  const hud = new HudOverlay(app);
+
+  let mouseClientX = window.innerWidth * 0.6;
+  let mouseClientY = window.innerHeight * 0.5;
+  let mouseHeld = false;
+  let singleAttackQueued = false;
 
   const pressedKeys = new Set<string>();
 
@@ -31,12 +35,57 @@ function bootstrap(): void {
     return { x: right - left, z: down - up };
   };
 
+  const handleTrade = (choice: TradeChoice): void => {
+    if (world.activeNpc?.playerInside) {
+      resolveNpcTrade(world, choice);
+    }
+  };
+
+  const restartRun = (): void => {
+    world = createInitialWorld();
+  };
+
+  const hud = new HudOverlay(app, {
+    onTradeChoice: handleTrade,
+    onSpawnNpc: () => {
+      if (!world.activeNpc) {
+        spawnNpcTrader(world);
+      }
+    },
+    onSpawnWave: () => {
+      spawnEnemyWave(world, 4, true);
+    },
+    onToggleFrenzy: () => {
+      world.runState.fireLevel = world.runState.fireLevel < 30 ? 85 : 25;
+    },
+    onRefuelFire: () => {
+      world.runState.fireLevel = Math.min(100, world.runState.fireLevel + 30);
+    },
+    onRestart: restartRun,
+  });
+
   const onKeyDown = (event: KeyboardEvent): void => {
     pressedKeys.add(event.code);
+    if (event.repeat) return;
 
-    if ((event.code === 'ShiftLeft' || event.code === 'ShiftRight') && !event.repeat) {
-      const result = triggerDash(playerBody, readMoveInput());
-      playerBody = result.body;
+    if (event.code === 'ShiftLeft' || event.code === 'ShiftRight' || event.code === 'Space') {
+      tryPlayerDash(world, readMoveInput());
+    } else if (event.code === 'Digit1') {
+      handleTrade('BUY');
+    } else if (event.code === 'Digit2') {
+      handleTrade('BARGAIN');
+    } else if (event.code === 'Digit3') {
+      handleTrade('LEAVE');
+    } else if (event.code === 'KeyT') {
+      if (!world.activeNpc) spawnNpcTrader(world);
+    } else if (event.code === 'KeyG') {
+      spawnEnemyWave(world, 4, true);
+    } else if (event.code === 'KeyF') {
+      world.runState.fireLevel = world.runState.fireLevel < 30 ? 85 : 25;
+    } else if (event.code === 'KeyH') {
+      world.runState.fireLevel = Math.min(100, world.runState.fireLevel + 30);
+    } else if (event.code === 'KeyR') {
+      restartRun();
     }
   };
 
@@ -44,8 +93,27 @@ function bootstrap(): void {
     pressedKeys.delete(event.code);
   };
 
+  const onMouseMove = (event: MouseEvent): void => {
+    mouseClientX = event.clientX;
+    mouseClientY = event.clientY;
+  };
+
+  const onMouseDown = (event: MouseEvent): void => {
+    if (event.button === 0 && (event.target as HTMLElement)?.tagName === 'CANVAS') {
+      mouseHeld = true;
+      singleAttackQueued = true;
+    }
+  };
+
+  const onMouseUp = (event: MouseEvent): void => {
+    if (event.button === 0) {
+      mouseHeld = false;
+    }
+  };
+
   const onBlur = (): void => {
     pressedKeys.clear();
+    mouseHeld = false;
   };
 
   const onResize = (): void => {
@@ -54,6 +122,9 @@ function bootstrap(): void {
 
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('mousemove', onMouseMove);
+  window.addEventListener('mousedown', onMouseDown);
+  window.addEventListener('mouseup', onMouseUp);
   window.addEventListener('blur', onBlur);
   window.addEventListener('resize', onResize);
 
@@ -63,11 +134,25 @@ function bootstrap(): void {
   const tick = (now: number): void => {
     const rawDt = (now - lastTime) / 1000;
     lastTime = now;
-    const dt = Math.min(rawDt, 0.05);
 
-    playerBody = stepPlayerMovement(playerBody, readMoveInput(), dt);
-    arenaScene.update(playerBody, runState, dt);
-    hud.update(playerBody, runState);
+    const aimAngle =
+      arenaScene.computeAimAngleFromMouse(mouseClientX, mouseClientY, world.player.pos) ??
+      world.aimAngle;
+
+    stepWorld(
+      world,
+      {
+        move: readMoveInput(),
+        aimAngle,
+        attackPressed: mouseHeld || singleAttackQueued,
+        autoAttack: true,
+      },
+      rawDt,
+    );
+    singleAttackQueued = false;
+
+    arenaScene.update(world, Math.min(rawDt, 0.05));
+    hud.update(world, arenaScene.getNpcScreenCoords(world));
 
     rafId = requestAnimationFrame(tick);
   };
@@ -78,6 +163,9 @@ function bootstrap(): void {
     cancelAnimationFrame(rafId);
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup', onKeyUp);
+    window.removeEventListener('mousemove', onMouseMove);
+    window.removeEventListener('mousedown', onMouseDown);
+    window.removeEventListener('mouseup', onMouseUp);
     window.removeEventListener('blur', onBlur);
     window.removeEventListener('resize', onResize);
     arenaScene.dispose();

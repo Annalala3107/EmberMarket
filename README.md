@@ -1,23 +1,22 @@
 # Chợ Đêm Ranh Giới (*Ember Market*)
 
-> **2.5D Action Roguelike + Risk-Reward Trading** — Bạn là **Kẻ Gác Đèn**, một nhân viên quèn lỡ ký nhầm hợp đồng đa cấp với Tập Đoàn Âm Phủ, phải giữ ngọn lửa thu phí qua đường tại ngã tư ranh giới.
+> **2.5D Action Roguelike + Risk-Reward Trading** — Bản nguyên mẫu trực quan (**3D Graybox Capsule/Cube**) cho phép chơi thử ngay toàn bộ vòng lặp cốt lõi.
 
-## Tiến độ hiện tại — Increment 1, Ngày 1
-- [x] Khởi tạo `Vite + TypeScript + Three.js + Vitest` với kiến trúc tách lớp (`core/`, `render/`, `data/`, `ui/`)
-- [x] `spriteGenerator.ts` sinh Procedural Pixel Art 16x16 (`NearestFilter`, Billboard đổ bóng 3D)
-- [x] Đấu trường tròn 2.5D, đống lửa trung tâm (`PointLight` + `FogExp2`), camera nghiêng ~45°
-- [x] Điều khiển `WASD` (8 hướng chuẩn hóa), `Shift` Lướt (*Dash*) kèm hồi chiêu & giới hạn biên đấu trường
-- [x] Unit tests kiểm chứng logic di chuyển & va chạm (`Vitest`)
+## Quy ước Màu Sắc Trực Quan (Graybox)
+- **🔵 Xanh lam (Capsule):** Bạn (*Kẻ Gác Đèn*) — di chuyển, lướt, chém quạt theo hướng chuột, vác Củi Hồn sau lưng.
+- **🔴 Đỏ (Capsule / Cube):** Quái vật (Quái càn, Kẻ Trộm Than lao vào hút lửa, Quái Tinh Anh khổng lồ có sừng).
+- **🟠 Cam (Khối lửa & Củi nhỏ):** Lửa Trại trung tâm (nguồn sáng co giãn theo `%` lửa) & Củi Hồn rớt ra khi hạ quái.
+- **🟡 Vàng (Capsule + Vòng tròn vàng):** NPC Giao dịch — tạo vùng đình chiến chặn quái, cho phép **Mua (-% Lửa)**, **Mặc cả (nhận bất lợi)** hoặc **Bỏ đi**, kết thúc bằng sóng xung kích vàng đẩy văng quái.
 
-## Chạy dự án cục bộ
+## Điều khiển & Phím Test Nhanh
+- `W A S D` / Phím mũi tên: Di chuyển
+- `Chuột`: Nhắm hướng chém (tự động chém khi quái vào tầm hoặc Click chuột trái)
+- `Shift` / `Space`: Lướt (*Dash*)
+- `1` / `2` / `3` (hoặc bấm nút trên đầu NPC): Mua / Mặc cả / Bỏ đi khi đứng trong vòng vàng
+- Thanh công cụ Test nhanh góc dưới phải: `T` (Gọi NPC Vàng), `G` (Gọi đợt Quái Đỏ), `F` (Test Ember Frenzy `<30%` lửa), `H` (+30% Lửa), `R` (Chơi lại)
 
-```bash
-npm install
-npm run dev
+## Chạy dự án
+```powershell
+npm.cmd install
+npm.cmd run dev
 ```
-
-*(Trên Windows nếu PowerShell chặn `npm.ps1`, dùng `npm.cmd install`, `npm.cmd run dev`, `npm.cmd test`, `npm.cmd run build`.)*
-
-## Điều khiển (Ngày 1)
-- `W A S D` hoặc phím mũi tên: Di chuyển quanh đống lửa trung tâm
-- `Shift`: Lướt (*Dash*)
