@@ -1,15 +1,22 @@
 import './style.css';
 import type { TradeChoice, Vec2 } from './core/types.ts';
+import { getSoloUpgrades } from './core/upgrades.ts';
 import {
+  chooseNight6SoloUpgrade,
   createInitialWorld,
   enterNightReceipt,
+  grantUltimateForDebug,
   grantUpgradeForDebug,
   jumpToNight,
+  openNight6SoloChoice,
   resolveNpcTrade,
+  sellFinalFireToBoss,
+  signNight6Contract,
   skipNightReceipt,
   spawnEnemy,
   spawnNpcTrader,
   stepWorld,
+  tryActivateUltimate,
   tryPlayerDash,
 } from './core/world.ts';
 import { ArenaScene } from './render/ArenaScene.ts';
@@ -52,6 +59,11 @@ function bootstrap(): void {
   const hud = new HudOverlay(app, {
     onTradeChoice: handleTrade,
     onSkipReceipt: () => skipNightReceipt(world),
+    onSignContract: (npcId) => signNight6Contract(world, npcId),
+    onOpenSoloChoice: () => openNight6SoloChoice(world),
+    onChooseSoloUpgrade: (upgradeId) => chooseNight6SoloUpgrade(world, upgradeId),
+    onSellFinalFireToBoss: () => sellFinalFireToBoss(world),
+    onActivateUltimate: () => tryActivateUltimate(world),
     onJumpNight: (night) => jumpToNight(world, night),
     onSpawnNpc: (npcId) => {
       if (world.activeNpc) {
@@ -75,6 +87,12 @@ function bootstrap(): void {
     onGrantUpgrade: (id) => {
       grantUpgradeForDebug(world, id);
     },
+    onGrantUltimate: (ultId) => {
+      grantUltimateForDebug(world, ultId);
+    },
+    onAddFireSold: (amount) => {
+      world.runState.totalFireSold += amount;
+    },
     onRestart: restartRun,
   });
 
@@ -94,8 +112,44 @@ function bootstrap(): void {
       return;
     }
 
-    if (event.code === 'ShiftLeft' || event.code === 'ShiftRight' || event.code === 'Space') {
+    if (world.phase === 'NIGHT_6_CONTRACT' && world.contractState) {
+      if (world.contractState.choosingSoloUpgrade) {
+        const soloList = getSoloUpgrades();
+        if (event.code === 'Digit1' && soloList[0]) chooseNight6SoloUpgrade(world, soloList[0].id);
+        else if (event.code === 'Digit2' && soloList[1])
+          chooseNight6SoloUpgrade(world, soloList[1].id);
+        else if (event.code === 'Digit3' && soloList[2])
+          chooseNight6SoloUpgrade(world, soloList[2].id);
+        else if (event.code === 'Digit4' && soloList[3])
+          chooseNight6SoloUpgrade(world, soloList[3].id);
+        return;
+      } else {
+        const cands = world.contractState.candidates;
+        if (event.code === 'Digit1' && cands[0]) {
+          signNight6Contract(world, cands[0].npcId);
+          return;
+        } else if (event.code === 'Digit2' && cands[1]) {
+          signNight6Contract(world, cands[1].npcId);
+          return;
+        } else if (event.code === 'Digit3') {
+          openNight6SoloChoice(world);
+          return;
+        }
+      }
+    }
+
+    if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') {
       tryPlayerDash(world, readMoveInput());
+    } else if (event.code === 'KeyE') {
+      tryActivateUltimate(world);
+    } else if (event.code === 'Space') {
+      if (world.runState.activeUltimateId) {
+        tryActivateUltimate(world);
+      } else {
+        tryPlayerDash(world, readMoveInput());
+      }
+    } else if (event.code === 'KeyF') {
+      sellFinalFireToBoss(world);
     } else if (event.code === 'Digit1') {
       handleTrade('BUY');
     } else if (event.code === 'Digit2') {

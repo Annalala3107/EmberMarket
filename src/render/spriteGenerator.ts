@@ -220,6 +220,89 @@ export function createEliteSprite(flashWhite = false): THREE.CanvasTexture {
   return textureFromGrid(grid, palette);
 }
 
+/** 👔 BOSS ĐÊM 8: THANH TRA NỢ (Vest công sở âm phủ, mũ chóp, cà vạt máu & sổ nợ phát sáng) */
+export function createBossInspectorSprite(
+  flashWhite = false,
+  enraged = false,
+): THREE.CanvasTexture {
+  const palette: Palette = flashWhite
+    ? {
+        o: '#ffffff',
+        S: '#ffffff',
+        s: '#ffffff',
+        P: '#ffffff',
+        t: '#ffffff',
+        w: '#ffffff',
+        e: '#ffffff',
+        b: '#ffffff',
+        g: '#ffffff',
+      }
+    : {
+        o: '#0f0518',
+        S: enraged ? '#581c87' : '#1e1b4b',
+        s: enraged ? '#3b0764' : '#0f172a',
+        P: enraged ? '#e879f9' : '#a855f7',
+        t: '#ef4444',
+        w: '#f8fafc',
+        e: enraged ? '#f43f5e' : '#fde047',
+        b: '#f59e0b',
+        g: '#fef08a',
+      };
+
+  const grid = [
+    '.......oooooooooo.......',
+    '......oSSSSSSSSSSo......',
+    '......oSSSSSSSSSSo......',
+    '......oPPPPPPPPPPo......',
+    '...ooooSSSSSSSSSSoooo...',
+    '..oSSSSSSSSSSSSSSSSSSo..',
+    '.....oossssssssssoo.....',
+    '.....oseee....eeeso.....',
+    '.....oossswwwwsssoo.....',
+    '...ooSSSSSwttwSSSSSoo...',
+    '..oSSSSSSSwttwSSSSSSSo..',
+    '.oSSSSSSSSwttwSSSSSSbbo.',
+    '.oSSSSSSSSwttwSSSSSbggbo',
+    '.oSSSSSSSSSwtwSSSSSbggbo',
+    '..oSSSSSSSSStSSSSSSSbbo.',
+    '..oSSSSSSSSSSSSSSSSSo...',
+    '...oSSSSSSSSSSSSSSSo....',
+    '...oSSSSSSooooSSSSSo....',
+    '....osssso....osssso....',
+    '....ooooo......ooooo....',
+  ];
+
+  return textureFromGrid(grid, palette);
+}
+
+/** ☄️ CẦU LỬA THIÊN THẠCH TRO (Ultimate npc_ash) */
+export function createMeteorSprite(): THREE.CanvasTexture {
+  const palette: Palette = {
+    o: '#290905',
+    r: '#dc2626',
+    O: '#f97316',
+    y: '#facc15',
+    w: '#ffffff',
+  };
+
+  const grid = [
+    '.....oooo.....',
+    '...oorrrroo...',
+    '..orrOOOOroo..',
+    '.orOOyyyyOOro.',
+    'orOOyywwyyOOro',
+    'orOyywwwwyyOro',
+    'orOyywwwwyyOro',
+    'orOOyywwyyOOro',
+    '.orOOyyyyOOro.',
+    '..orrOOOOroo..',
+    '...oorrrroo...',
+    '.....oooo.....',
+  ];
+
+  return textureFromGrid(grid, palette);
+}
+
 /** 🟡 NPC 1: GÃ BUÔN TRO (npc_ash — Áo choàng vàng cam rách, vác bao lửa sau lưng) */
 export function createAshNpcSprite(): THREE.CanvasTexture {
   const palette: Palette = {
@@ -310,7 +393,7 @@ export function createSoloNpcSprite(): THREE.CanvasTexture {
   return textureFromGrid(grid, palette);
 }
 
-/** Đạn quái đánh xa (Tối giản hình cầu pixel đỏ tím) */
+/** Đạn quái đánh xa & Boss (Hình cầu pixel đỏ tím) */
 export function createProjectileSprite(): THREE.CanvasTexture {
   const palette: Palette = {
     o: '#1f0514',

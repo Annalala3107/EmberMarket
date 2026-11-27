@@ -1,3 +1,9 @@
+import {
+  ENDING_DEFINITIONS,
+  resolveEnding,
+  ULTIMATE_BY_NPC,
+  ULTIMATE_DEFINITIONS,
+} from '../data/contractsAndEndings.ts';
 import { pickNpcBark, pickRandomReceipt } from '../data/receipts.ts';
 import {
   ARENA_RADIUS,
@@ -7,8 +13,13 @@ import {
   BASE_ATTACK_RANGE,
   BASE_FIRE_DRAIN_PER_SEC,
   BASE_KNOCKBACK,
+  BOSS_BASE_SPEED,
+  BOSS_MAX_HP,
+  BOSS_RADIUS,
+  BOSS_SELL_FIRE_RADIUS,
   CAMPFIRE_COLLISION_RADIUS,
   CAMPFIRE_DELIVERY_RADIUS,
+  CONTRACT_RING_INTERACT_RADIUS,
   EMBER_FRENZY_DMG_MULT,
   EMBER_FRENZY_SPEED_MULT,
   EMBER_FRENZY_THRESHOLD,
@@ -19,6 +30,7 @@ import {
   NPC_WAIT_DURATION,
   PLAYER_IFRAME_DURATION,
   PLAYER_RADIUS,
+  SOLO_FIRE_INTERACT_RADIUS,
   WOOD_BASE_FIRE_VALUE,
   WOOD_PICKUP_RADIUS,
 } from './constants.ts';
@@ -28,15 +40,19 @@ import {
   stepPlayerMovement,
   triggerDash,
 } from './movement.ts';
+import { recordCompletedEnding, type StorageBackend } from './persistence.ts';
 import type {
+  ContractCandidate,
   EnemyEntity,
   EnemyKind,
   GameWorldState,
+  PartnerNpcId,
   TradeChoice,
+  UltimateId,
   Vec2,
   WorldInput,
 } from './types.ts';
-import { countUpgrade, getUpgradeById, pickUpgradeOffer } from './upgrades.ts';
+import { countUpgrade, getSoloUpgrades, getUpgradeById, pickUpgradeOffer } from './upgrades.ts';
 
 export function isEmberFrenzy(fireLevel: number): boolean {
   return fireLevel > 0 && fireLevel < EMBER_FRENZY_THRESHOLD;
@@ -63,8 +79,11 @@ export function createInitialWorld(): GameWorldState {
     slashes: [],
     shockwaves: [],
     shadowZones: [],
+    meteors: [],
     aimAngle: 0,
     attackCooldown: 0,
+    ultimateCooldown: 0,
+    ultimateMaxCooldown: 26,
     iframeTimer: 0,
     screenShake: 0,
     elapsedTime: 0,
@@ -72,6 +91,10 @@ export function createInitialWorld(): GameWorldState {
     nightDuration: NIGHT_DURATION_SECONDS,
     nightKillsCount: 0,
     receiptState: null,
+    contractState: null,
+    boss: null,
+    canSellFinalFire: false,
+    endingResult: null,
     enemySpawnTimer: 1.2,
     npcSpawnTimer: 8.0,
     enemySpeedMultiplier: 1.0,
@@ -158,6 +181,7 @@ export function spawnEnemy(
     hitFlashTimer: 0,
     attackTimer,
     slowTimer: 0,
+    freezeTimer: 0,
   };
   world.enemies.push(enemy);
   return enemy;
@@ -225,14 +249,14 @@ export function triggerShockwave(
   world: GameWorldState,
   origin: Vec2,
   maxRadius = NPC_SHOCKWAVE_RADIUS,
-  color: 'gold' | 'fire' | 'crimson' = 'gold',
+  color: 'gold' | 'fire' | 'crimson' | 'purple' = 'gold',
 ): void {
   world.shockwaves.push({
     id: allocId(world),
     pos: { ...origin },
     maxRadius,
-    timer: 0.36,
-    maxTimer: 0.36,
+    timer: 0.38,
+    maxTimer: 0.38,
     color,
   });
 
@@ -376,6 +400,8 @@ function checkWillpowerTrigger(world: GameWorldState): void {
 export function tryApplyPlayerDamage(world: GameWorldState, dodgeRoll = Math.random()): boolean {
   if (
     world.isGameOver ||
+    world.phase === 'ENDING' ||
+    world.phase === 'NIGHT_6_CONTRACT' ||
     world.godMode ||
     world.player.dashTimer > 0 ||
     world.iframeTimer > 0 ||
@@ -424,7 +450,14 @@ export function tryApplyPlayerDamage(world: GameWorldState, dodgeRoll = Math.ran
 }
 
 export function tryPlayerDash(world: GameWorldState, moveInput: Vec2): boolean {
-  if (world.isGameOver || world.phase !== 'COMBAT') return false;
+  if (
+    world.isGameOver ||
+    (world.phase !== 'COMBAT' &&
+      world.phase !== 'BOSS_FIGHT' &&
+      world.phase !== 'NIGHT_6_CONTRACT')
+  ) {
+    return false;
+  }
   const res = triggerDash(world.player, moveInput, world.dashCooldownBonus);
   world.player = res.body;
 
@@ -535,11 +568,76 @@ export function performSlash(world: GameWorldState, angle: number): void {
     }
   }
 
+  if (world.boss) {
+    const bdx = world.boss.pos.x - world.player.pos.x;
+    const bdz = world.boss.pos.z - world.player.pos.z;
+    const bdist = Math.hypot(bdx, bdz);
+    if (bdist <= stats.attackRange + world.boss.radius) {
+      const angleToBoss = Math.atan2(bdz, bdx);
+      const angleDiff = normalizeAngleDiff(angleToBoss, angle);
+      if (angleDiff <= stats.attackArc * 0.5 || bdist < 1.35) {
+        hitAny = true;
+        damageBoss(world, stats.damage, angleToBoss, stats.knockback * 0.22);
+      }
+    }
+  }
+
   if (hitAny) {
     world.screenShake = Math.max(world.screenShake, 0.14);
     if (stats.swordCount > 0) {
       world.runState.fireLevel = Math.max(1, world.runState.fireLevel - 0.5);
     }
+  }
+}
+
+export function damageBoss(
+  world: GameWorldState,
+  damage: number,
+  pushAngle: number,
+  knockback: number,
+): void {
+  const boss = world.boss;
+  if (!boss || world.phase === 'ENDING') return;
+
+  boss.hp -= damage;
+  boss.hitFlashTimer = 0.11;
+  boss.knockbackVel.x += Math.cos(pushAngle) * knockback;
+  boss.knockbackVel.z += Math.sin(pushAngle) * knockback;
+
+  if (boss.phase === 1 && boss.hp > 0 && boss.hp <= boss.maxHp * 0.5) {
+    boss.phase = 2;
+    boss.intent = 'BARRAGE';
+    boss.intentTimer = 0.35;
+    triggerShockwave(world, boss.pos, 9.5, 'purple');
+    world.screenShake = Math.max(world.screenShake, 0.36);
+    setBanner(world, '⚡ THANH TRA NỢ NỔI ĐIÊN (PHASE 2): Kiểm Toán Khẩn Cấp!', 3.8);
+  }
+
+  // Drop Soul Wood chunks at every 20% HP milestone so player can sustain campfire during Boss fight
+  while (boss.hp > 0 && boss.hp / boss.maxHp <= boss.nextWoodThresholdPct) {
+    for (let k = 0; k < 2; k++) {
+      const a = k * Math.PI + boss.nextWoodThresholdPct * 5;
+      world.woods.push({
+        id: allocId(world),
+        pos: {
+          x: boss.pos.x + Math.cos(a) * 1.3,
+          z: boss.pos.z + Math.sin(a) * 1.3,
+        },
+        value: WOOD_BASE_FIRE_VALUE + 2,
+      });
+    }
+    boss.nextWoodThresholdPct -= 0.2;
+  }
+
+  if (boss.hp <= 0) {
+    const deathPos = { ...boss.pos };
+    world.boss = null;
+    world.canSellFinalFire = false;
+    world.killsCount += 1;
+    world.nightKillsCount += 1;
+    triggerShockwave(world, deathPos, 12.0, 'gold');
+    world.screenShake = 0.45;
+    completeRunWithEnding(world);
   }
 }
 
@@ -605,7 +703,11 @@ function damageEnemyById(
       triggerShockwave(world, deathPos, explosionRadius, 'crimson');
 
       const nearbyIds = world.enemies
-        .filter((other) => Math.hypot(other.pos.x - deathPos.x, other.pos.z - deathPos.z) <= explosionRadius + other.radius)
+        .filter(
+          (other) =>
+            Math.hypot(other.pos.x - deathPos.x, other.pos.z - deathPos.z) <=
+            explosionRadius + other.radius,
+        )
         .map((other) => other.id);
 
       for (const targetId of nearbyIds) {
@@ -614,8 +716,309 @@ function damageEnemyById(
         const a = Math.atan2(target.pos.z - deathPos.z, target.pos.x - deathPos.x);
         damageEnemyById(world, targetId, explosionDamage, a, 5.5, explosionDepth + 1);
       }
+
+      if (
+        world.boss &&
+        Math.hypot(world.boss.pos.x - deathPos.x, world.boss.pos.z - deathPos.z) <=
+          explosionRadius + world.boss.radius
+      ) {
+        const ba = Math.atan2(world.boss.pos.z - deathPos.z, world.boss.pos.x - deathPos.x);
+        damageBoss(world, explosionDamage, ba, 2.0);
+      }
     }
   }
+}
+
+// ============================================================================
+// DAY 3: NIGHT 6 EXCLUSIVE CONTRACT, ULTIMATES, NIGHT 8 BOSS & ENDINGS
+// ============================================================================
+
+export function enterNight6Contract(world: GameWorldState): void {
+  if (world.isGameOver) return;
+
+  world.phase = 'NIGHT_6_CONTRACT';
+  world.runState.currentNight = 6;
+  world.enemies = [];
+  world.projectiles = [];
+  world.meteors = [];
+  world.activeNpc = null;
+  world.receiptState = null;
+  world.boss = null;
+  world.canSellFinalFire = false;
+
+  const unlockedPool: PartnerNpcId[] = ['npc_ash', 'npc_shadow'];
+  unlockedPool.sort(
+    (a, b) => (world.runState.npcTradeCount[b] ?? 0) - (world.runState.npcTradeCount[a] ?? 0),
+  );
+
+  // Position top candidates in a semicircle north of the central campfire
+  const positions: Vec2[] = [
+    { x: -4.8, z: -3.6 },
+    { x: 4.8, z: -3.6 },
+  ];
+
+  const candidates: ContractCandidate[] = unlockedPool.map((npcId, idx) => {
+    const ult = ULTIMATE_BY_NPC[npcId];
+    return {
+      npcId,
+      npcName: ult.npcName,
+      pos: positions[idx] ?? { x: 0, z: -5.2 },
+      pitch: ult.contractPitch,
+      ultimateId: ult.id,
+      ultimateName: ult.name,
+      ultimateIcon: ult.icon,
+      ultimateDesc: ult.shortDesc,
+      tradeCount: world.runState.npcTradeCount[npcId] ?? 0,
+      playerNear: false,
+    };
+  });
+
+  world.contractState = {
+    candidates,
+    playerNearSolo: false,
+    choosingSoloUpgrade: false,
+  };
+
+  setBanner(
+    world,
+    '📜 CUỐI ĐÊM 6 — KÝ HỢP ĐỒNG ĐỘC QUYỀN: Lửa tạm ngừng cạn! Chọn 1 Đối Tác hoặc Độc Hành!',
+    5.0,
+  );
+}
+
+export function signNight6Contract(world: GameWorldState, npcId: PartnerNpcId): boolean {
+  if (world.phase !== 'NIGHT_6_CONTRACT' || !world.contractState) return false;
+
+  const ult = ULTIMATE_BY_NPC[npcId];
+  if (!ult) return false;
+
+  world.runState.contractedNPC = npcId;
+  world.runState.activeUltimateId = ult.id;
+  world.ultimateCooldown = 0;
+  world.ultimateMaxCooldown = ult.cooldown;
+  world.contractState = null;
+
+  startNight7AfterContract(world);
+  triggerShockwave(world, { x: 0, z: 0 }, 9.5, 'gold');
+  setBanner(
+    world,
+    `📜 Đã ký với ${ult.npcName}! Nhận [${ult.icon} ${ult.name}] (Phím E) — Bước vào Đêm 7 Nhật Thực Tím!`,
+    4.5,
+  );
+  return true;
+}
+
+export function openNight6SoloChoice(world: GameWorldState): boolean {
+  if (world.phase !== 'NIGHT_6_CONTRACT' || !world.contractState) return false;
+  world.contractState.choosingSoloUpgrade = true;
+  return true;
+}
+
+export function chooseNight6SoloUpgrade(world: GameWorldState, upgradeId = 'u_0_1'): boolean {
+  if (world.phase !== 'NIGHT_6_CONTRACT' || !world.contractState) return false;
+
+  const soloPool = getSoloUpgrades();
+  const chosen = soloPool.find((u) => u.id === upgradeId) ?? soloPool[0];
+  if (!chosen) return false;
+
+  world.runState.contractedNPC = null;
+  world.runState.activeUltimateId = null;
+  world.ultimateCooldown = 0;
+  world.runState.ownedUpgrades.push(chosen.id);
+  world.contractState = null;
+
+  startNight7AfterContract(world);
+  triggerShockwave(world, { x: 0, z: 0 }, 9.5, 'fire');
+  setBanner(
+    world,
+    `🔥 ĐỘC HÀNH! Đã xé hợp đồng & nhận miễn phí [${chosen.icon} ${chosen.name}] — Sang Đêm 7!`,
+    4.5,
+  );
+  return true;
+}
+
+function startNight7AfterContract(world: GameWorldState): void {
+  world.phase = 'COMBAT';
+  world.runState.currentNight = 7;
+  world.nightTimer = 0;
+  world.nightKillsCount = 0;
+  world.npcSpawnTimer = 6.5;
+  world.nightModifiers = { rangeMult: 1.0, damageMult: 1.0, enemySpeedMult: 1.0 };
+  spawnEnemyWave(world, 6, true, true);
+}
+
+export function tryActivateUltimate(world: GameWorldState): boolean {
+  if (
+    world.isGameOver ||
+    (world.phase !== 'COMBAT' && world.phase !== 'BOSS_FIGHT') ||
+    !world.runState.activeUltimateId ||
+    world.ultimateCooldown > 0
+  ) {
+    return false;
+  }
+
+  const ultId = world.runState.activeUltimateId as UltimateId;
+  const def = ULTIMATE_DEFINITIONS[ultId];
+  if (!def) return false;
+
+  world.ultimateCooldown = def.cooldown;
+  world.ultimateMaxCooldown = def.cooldown;
+
+  if (ultId === 'ult_ash_meteor') {
+    // Call 5 giant ash meteors targeting Boss + enemies + arena ring
+    const targets: Vec2[] = [];
+    if (world.boss) {
+      targets.push({ ...world.boss.pos });
+    }
+    for (const e of world.enemies) {
+      if (targets.length >= 5) break;
+      targets.push({ ...e.pos });
+    }
+    while (targets.length < 5) {
+      const a = world.aimAngle + (targets.length / 5) * Math.PI * 2;
+      const r = 4.6;
+      const rawX = world.player.pos.x + Math.cos(a) * r;
+      const rawZ = world.player.pos.z + Math.sin(a) * r;
+      const d = Math.hypot(rawX, rawZ);
+      const clamp = d > ARENA_RADIUS - 1.8 ? (ARENA_RADIUS - 1.8) / d : 1;
+      targets.push({ x: rawX * clamp, z: rawZ * clamp });
+    }
+
+    for (let i = 0; i < 5; i++) {
+      const delay = 0.06 + i * 0.1;
+      world.meteors.push({
+        id: allocId(world),
+        pos: targets[i],
+        radius: 3.8,
+        delayTimer: delay,
+        maxDelay: delay,
+        impactTimer: 0.42,
+        exploded: false,
+      });
+    }
+    world.screenShake = Math.max(world.screenShake, 0.28);
+    setBanner(world, '☄️ MƯA THIÊN THẠCH TRO! 5 cầu lửa địa ngục giáng xuống!', 3.0);
+    return true;
+  }
+
+  if (ultId === 'ult_shadow_freeze') {
+    for (const enemy of world.enemies) {
+      enemy.freezeTimer = Math.max(enemy.freezeTimer, 4.0);
+      enemy.knockbackVel = { x: 0, z: 0 };
+    }
+    if (world.boss) {
+      world.boss.freezeTimer = Math.max(world.boss.freezeTimer, 3.0);
+      world.boss.knockbackVel = { x: 0, z: 0 };
+    }
+    world.projectiles = [];
+    triggerShockwave(world, world.player.pos, 13.5, 'purple');
+    world.screenShake = Math.max(world.screenShake, 0.24);
+    setBanner(world, '✂️ ĐÓNG BĂNG BÓNG ĐÊM! Khâu chặt bóng toàn bộ kẻ địch 4 giây!', 3.2);
+    return true;
+  }
+
+  return false;
+}
+
+export function enterBossFight(world: GameWorldState): void {
+  if (world.isGameOver) return;
+
+  world.phase = 'BOSS_FIGHT';
+  world.runState.currentNight = 8;
+  world.receiptState = null;
+  world.contractState = null;
+  world.activeNpc = null;
+  world.enemies = [];
+  world.projectiles = [];
+  world.nightTimer = 0;
+  world.nightKillsCount = 0;
+  world.nightModifiers = { rangeMult: 1.0, damageMult: 1.0, enemySpeedMult: 1.0 };
+
+  world.boss = {
+    id: allocId(world),
+    name: 'Thanh Tra Nợ',
+    pos: { x: 0, z: -9.5 },
+    knockbackVel: { x: 0, z: 0 },
+    hp: BOSS_MAX_HP,
+    maxHp: BOSS_MAX_HP,
+    radius: BOSS_RADIUS,
+    phase: 1,
+    intent: 'CHASE',
+    intentTimer: 1.8,
+    attackCycleIndex: 0,
+    chargeDir: { x: 0, z: 1 },
+    chargeOrigin: { x: 0, z: -9.5 },
+    chargeLength: 11.0,
+    hitFlashTimer: 0,
+    slowTimer: 0,
+    freezeTimer: 0,
+    nextWoodThresholdPct: 0.8,
+  };
+  world.canSellFinalFire = false;
+
+  spawnEnemy(world, 'grunt', -Math.PI * 0.25, 12);
+  spawnEnemy(world, 'grunt', -Math.PI * 0.75, 12);
+
+  setBanner(
+    world,
+    '👔 ĐÊM 8 — BOSS THANH TRA NỢ! Đánh bại hắn hoặc lại gần bấm [F] Bán 100% Lửa Cuối!',
+    5.0,
+  );
+}
+
+export function sellFinalFireToBoss(
+  world: GameWorldState,
+  storageBackend?: StorageBackend,
+): boolean {
+  if (
+    world.isGameOver ||
+    world.phase !== 'BOSS_FIGHT' ||
+    !world.boss ||
+    !world.canSellFinalFire
+  ) {
+    return false;
+  }
+
+  world.runState.soldFinalFireToBoss = true;
+  world.runState.totalFireSold += Math.round(world.runState.fireLevel);
+  world.runState.fireLevel = 0;
+  world.boss = null;
+  world.canSellFinalFire = false;
+  world.enemies = [];
+  world.projectiles = [];
+
+  completeRunWithEnding(world, storageBackend);
+  return true;
+}
+
+export function completeRunWithEnding(
+  world: GameWorldState,
+  storageBackend?: StorageBackend,
+): void {
+  const endingId = resolveEnding(world.runState);
+  const def = ENDING_DEFINITIONS[endingId];
+  const { meta, newlyUnlocked } = recordCompletedEnding(
+    endingId,
+    world.runState.totalFireSold,
+    storageBackend,
+  );
+
+  world.phase = 'ENDING';
+  world.enemies = [];
+  world.projectiles = [];
+  world.activeNpc = null;
+  world.canSellFinalFire = false;
+  world.endingResult = {
+    endingId,
+    endingNumber: def.endingNumber,
+    title: def.title,
+    subtitle: def.subtitle,
+    story: def.story,
+    rewardHint: def.rewardHint,
+    isNoir: def.isNoir,
+    newlyUnlocked,
+    totalUnlockedCount: meta.unlockedEndings.length,
+  };
 }
 
 export function enterNightReceipt(world: GameWorldState): void {
@@ -637,11 +1040,18 @@ export function enterNightReceipt(world: GameWorldState): void {
 
 export function skipNightReceipt(world: GameWorldState): void {
   if (world.phase !== 'NIGHT_RECEIPT') return;
-  world.phase = 'COMBAT';
+  const completedNight = world.receiptState?.completedNight ?? world.runState.currentNight;
   world.receiptState = null;
+
+  if (completedNight >= 7) {
+    enterBossFight(world);
+    return;
+  }
+
+  world.phase = 'COMBAT';
   world.nightTimer = 0;
   world.nightKillsCount = 0;
-  world.runState.currentNight += 1;
+  world.runState.currentNight = completedNight + 1;
   world.nightModifiers = {
     rangeMult: 1.0,
     damageMult: 1.0,
@@ -656,8 +1066,24 @@ export function skipNightReceipt(world: GameWorldState): void {
 }
 
 export function jumpToNight(world: GameWorldState, targetNight: number): void {
+  world.endingResult = null;
+  world.isGameOver = false;
+  world.gameOverReason = null;
+
+  if (targetNight === 6) {
+    enterNight6Contract(world);
+    return;
+  }
+  if (targetNight >= 8) {
+    enterBossFight(world);
+    return;
+  }
+
   world.phase = 'COMBAT';
   world.receiptState = null;
+  world.contractState = null;
+  world.boss = null;
+  world.canSellFinalFire = false;
   world.runState.currentNight = Math.max(1, targetNight);
   world.nightTimer = 0;
   world.nightKillsCount = 0;
@@ -676,8 +1102,175 @@ export function grantUpgradeForDebug(world: GameWorldState, upgradeId: string): 
   return true;
 }
 
+export function grantUltimateForDebug(world: GameWorldState, ultId: UltimateId): void {
+  const def = ULTIMATE_DEFINITIONS[ultId];
+  if (!def) return;
+  world.runState.contractedNPC = def.npcId;
+  world.runState.activeUltimateId = def.id;
+  world.ultimateCooldown = 0;
+  world.ultimateMaxCooldown = def.cooldown;
+  setBanner(world, `🛠️ Debug: Cấp [${def.icon} ${def.name}] (Phím E sẵn sàng)!`, 2.8);
+}
+
+function stepMeteorStrikes(world: GameWorldState, dt: number): void {
+  for (let i = world.meteors.length - 1; i >= 0; i--) {
+    const m = world.meteors[i];
+    if (!m.exploded) {
+      m.delayTimer -= dt;
+      if (m.delayTimer <= 0) {
+        m.exploded = true;
+        triggerShockwave(world, m.pos, m.radius, 'fire');
+        world.screenShake = Math.max(world.screenShake, 0.32);
+
+        const hitIds = world.enemies
+          .filter(
+            (e) => Math.hypot(e.pos.x - m.pos.x, e.pos.z - m.pos.z) <= m.radius + e.radius,
+          )
+          .map((e) => e.id);
+
+        for (const eid of hitIds) {
+          const target = world.enemies.find((e) => e.id === eid);
+          if (!target) continue;
+          const a = Math.atan2(target.pos.z - m.pos.z, target.pos.x - m.pos.x);
+          damageEnemyById(world, eid, 220, a, 12.0, 0);
+        }
+
+        if (
+          world.boss &&
+          Math.hypot(world.boss.pos.x - m.pos.x, world.boss.pos.z - m.pos.z) <=
+            m.radius + world.boss.radius
+        ) {
+          const ba = Math.atan2(world.boss.pos.z - m.pos.z, world.boss.pos.x - m.pos.x);
+          damageBoss(world, 180, ba, 4.0);
+        }
+      }
+    } else {
+      m.impactTimer -= dt;
+      if (m.impactTimer <= 0) {
+        world.meteors.splice(i, 1);
+      }
+    }
+  }
+}
+
+function stepBossAi(world: GameWorldState, dt: number): void {
+  const boss = world.boss;
+  if (!boss) {
+    world.canSellFinalFire = false;
+    return;
+  }
+
+  boss.hitFlashTimer = Math.max(0, boss.hitFlashTimer - dt);
+  boss.slowTimer = Math.max(0, boss.slowTimer - dt);
+  boss.freezeTimer = Math.max(0, boss.freezeTimer - dt);
+
+  const dx = world.player.pos.x - boss.pos.x;
+  const dz = world.player.pos.z - boss.pos.z;
+  const distToPlayer = Math.hypot(dx, dz);
+  world.canSellFinalFire = distToPlayer <= BOSS_SELL_FIRE_RADIUS;
+
+  if (boss.freezeTimer > 0) {
+    return;
+  }
+
+  const slowScale = boss.slowTimer > 0 ? 0.55 : 1.0;
+  const phaseSpeedMult = boss.phase === 2 ? 1.28 : 1.0;
+  boss.intentTimer -= dt;
+
+  if (boss.intent === 'CHASE') {
+    const dirX = distToPlayer > 1e-4 ? dx / distToPlayer : 0;
+    const dirZ = distToPlayer > 1e-4 ? dz / distToPlayer : 1;
+    const moveSpd = BOSS_BASE_SPEED * phaseSpeedMult * slowScale;
+    boss.pos.x += (dirX * moveSpd + boss.knockbackVel.x) * dt;
+    boss.pos.z += (dirZ * moveSpd + boss.knockbackVel.z) * dt;
+
+    if (boss.intentTimer <= 0) {
+      const slot = boss.attackCycleIndex % 3;
+      boss.attackCycleIndex += 1;
+
+      if (slot === 0) {
+        boss.intent = 'TELEGRAPH_CHARGE';
+        boss.intentTimer = boss.phase === 2 ? 0.62 : 0.85;
+        boss.chargeOrigin = { ...boss.pos };
+        boss.chargeDir = { x: dirX, z: dirZ };
+        boss.chargeLength = 11.5;
+      } else if (slot === 1) {
+        boss.intent = 'BARRAGE';
+        boss.intentTimer = 0.48;
+        const count = boss.phase === 2 ? 12 : 8;
+        const offset = boss.attackCycleIndex * 0.35;
+        for (let b = 0; b < count; b++) {
+          const a = offset + (b / count) * Math.PI * 2;
+          const spd = boss.phase === 2 ? 7.8 : 6.8;
+          world.projectiles.push({
+            id: allocId(world),
+            pos: { ...boss.pos },
+            vel: { x: Math.cos(a) * spd, z: Math.sin(a) * spd },
+            radius: 0.3,
+            damage: 1,
+            life: 3.4,
+          });
+        }
+      } else {
+        boss.intent = 'SUMMON';
+        boss.intentTimer = 0.55;
+        if (world.enemies.length < 8) {
+          const addCount = boss.phase === 2 ? 3 : 2;
+          for (let s = 0; s < addCount; s++) {
+            const a = (s / addCount) * Math.PI * 2 + world.elapsedTime;
+            spawnEnemy(world, s === 1 ? 'thief' : 'grunt', a, ARENA_RADIUS - 1.4);
+          }
+        }
+      }
+    }
+  } else if (boss.intent === 'TELEGRAPH_CHARGE') {
+    if (boss.intentTimer <= 0) {
+      boss.intent = 'CHARGING';
+      boss.intentTimer = 0.58;
+      world.screenShake = Math.max(world.screenShake, 0.18);
+    }
+  } else if (boss.intent === 'CHARGING') {
+    const chargeSpeed = (boss.phase === 2 ? 19.5 : 16.8) * slowScale;
+    boss.pos.x += boss.chargeDir.x * chargeSpeed * dt;
+    boss.pos.z += boss.chargeDir.z * chargeSpeed * dt;
+    if (boss.intentTimer <= 0) {
+      boss.intent = 'CHASE';
+      boss.intentTimer = boss.phase === 2 ? 1.05 : 1.55;
+    }
+  } else {
+    if (boss.intentTimer <= 0) {
+      boss.intent = 'CHASE';
+      boss.intentTimer = boss.phase === 2 ? 1.1 : 1.6;
+    }
+  }
+
+  const kbDecay = Math.exp(-9 * dt);
+  boss.knockbackVel.x *= kbDecay;
+  boss.knockbackVel.z *= kbDecay;
+
+  const centerDist = Math.hypot(boss.pos.x, boss.pos.z);
+  if (centerDist > ARENA_RADIUS - boss.radius) {
+    const s = (ARENA_RADIUS - boss.radius) / centerDist;
+    boss.pos.x *= s;
+    boss.pos.z *= s;
+  } else if (centerDist < CAMPFIRE_COLLISION_RADIUS + boss.radius) {
+    const nx = centerDist > 1e-4 ? boss.pos.x / centerDist : 0;
+    const nz = centerDist > 1e-4 ? boss.pos.z / centerDist : -1;
+    boss.pos.x = nx * (CAMPFIRE_COLLISION_RADIUS + boss.radius);
+    boss.pos.z = nz * (CAMPFIRE_COLLISION_RADIUS + boss.radius);
+  }
+
+  const postDist = Math.hypot(
+    boss.pos.x - world.player.pos.x,
+    boss.pos.z - world.player.pos.z,
+  );
+  if (postDist <= boss.radius + PLAYER_RADIUS) {
+    tryApplyPlayerDamage(world);
+  }
+}
+
 export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: number): void {
-  if (world.isGameOver) return;
+  if (world.isGameOver || world.phase === 'ENDING') return;
   const dt = Math.max(0, Math.min(rawDt, 0.05));
 
   world.elapsedTime += dt;
@@ -701,15 +1294,41 @@ export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: numbe
     return;
   }
 
+  // Handle End-of-Night-6 Exclusive Contract Phase (fire drain paused, free walk)
+  if (world.phase === 'NIGHT_6_CONTRACT' && world.contractState) {
+    const stats = getComputedPlayerStats(world);
+    world.aimAngle = input.aimAngle;
+    world.player = stepPlayerMovement(world.player, input.move, dt, stats.speedMult);
+
+    for (const cand of world.contractState.candidates) {
+      cand.playerNear =
+        Math.hypot(world.player.pos.x - cand.pos.x, world.player.pos.z - cand.pos.z) <=
+        CONTRACT_RING_INTERACT_RADIUS;
+    }
+    world.contractState.playerNearSolo =
+      Math.hypot(world.player.pos.x, world.player.pos.z) <= SOLO_FIRE_INTERACT_RADIUS;
+
+    for (let i = world.shockwaves.length - 1; i >= 0; i--) {
+      world.shockwaves[i].timer -= dt;
+      if (world.shockwaves[i].timer <= 0) world.shockwaves.splice(i, 1);
+    }
+    return;
+  }
+
   world.nightTimer += dt;
   world.aimAngle = input.aimAngle;
   world.attackCooldown = Math.max(0, world.attackCooldown - dt);
+  world.ultimateCooldown = Math.max(0, world.ultimateCooldown - dt);
   world.iframeTimer = Math.max(0, world.iframeTimer - dt);
   world.woodBlockTimer = Math.max(0, world.woodBlockTimer - dt);
   world.willpowerCooldown = Math.max(0, world.willpowerCooldown - dt);
 
-  if (world.nightTimer >= world.nightDuration) {
-    enterNightReceipt(world);
+  if (world.phase === 'COMBAT' && world.nightTimer >= world.nightDuration) {
+    if (world.runState.currentNight === 6) {
+      enterNight6Contract(world);
+    } else {
+      enterNightReceipt(world);
+    }
     return;
   }
 
@@ -739,7 +1358,7 @@ export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: numbe
     }
   }
 
-  // 2. Drain Campfire over time
+  // 2. Drain Campfire over time (+30% in Nights 7-8 Purple Eclipse)
   if (!world.godMode) {
     const nightDrainScale = world.runState.currentNight >= 7 ? 1.3 : 1.0;
     const drain = BASE_FIRE_DRAIN_PER_SEC * world.fireDrainMultiplier * nightDrainScale * dt;
@@ -751,21 +1370,23 @@ export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: numbe
     }
   }
 
-  // 3. NPC Truce Ring
-  if (world.activeNpc) {
-    const distToNpc = Math.hypot(
-      world.player.pos.x - world.activeNpc.pos.x,
-      world.player.pos.z - world.activeNpc.pos.z,
-    );
-    world.activeNpc.playerInside = distToNpc <= world.activeNpc.truceRadius;
-    world.activeNpc.timer -= dt;
-    if (world.activeNpc.timer <= 0) {
-      resolveNpcTrade(world, 'LEAVE');
-    }
-  } else {
-    world.npcSpawnTimer -= dt;
-    if (world.npcSpawnTimer <= 0) {
-      spawnNpcTrader(world);
+  // 3. NPC Truce Ring (only during COMBAT Nights 1-7)
+  if (world.phase === 'COMBAT') {
+    if (world.activeNpc) {
+      const distToNpc = Math.hypot(
+        world.player.pos.x - world.activeNpc.pos.x,
+        world.player.pos.z - world.activeNpc.pos.z,
+      );
+      world.activeNpc.playerInside = distToNpc <= world.activeNpc.truceRadius;
+      world.activeNpc.timer -= dt;
+      if (world.activeNpc.timer <= 0) {
+        resolveNpcTrade(world, 'LEAVE');
+      }
+    } else {
+      world.npcSpawnTimer -= dt;
+      if (world.npcSpawnTimer <= 0) {
+        spawnNpcTrader(world);
+      }
     }
   }
 
@@ -774,7 +1395,7 @@ export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: numbe
   // 4. Player Attack
   if (world.attackCooldown <= 0 && !playerProtectedByTruce) {
     let shouldSwing = input.attackPressed;
-    if (!shouldSwing && input.autoAttack && world.enemies.length > 0) {
+    if (!shouldSwing && input.autoAttack) {
       for (const e of world.enemies) {
         const d = Math.hypot(e.pos.x - world.player.pos.x, e.pos.z - world.player.pos.z);
         if (d <= stats.attackRange + e.radius + 0.35) {
@@ -782,13 +1403,26 @@ export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: numbe
           break;
         }
       }
+      if (!shouldSwing && world.boss) {
+        const bd = Math.hypot(
+          world.boss.pos.x - world.player.pos.x,
+          world.boss.pos.z - world.player.pos.z,
+        );
+        if (bd <= stats.attackRange + world.boss.radius + 0.35) {
+          shouldSwing = true;
+        }
+      }
     }
     if (shouldSwing) {
       performSlash(world, world.aimAngle);
+      if (world.endingResult) return;
     }
   }
 
-  // 5. Orbiting Fire Cubes (u_1_3) & Dash Fire Trail (u_0_2) & Shadow Zones (u_2_2)
+  // 5. Ultimate Meteors, Orbiting Fire (u_1_3), Dash Trail (u_0_2) & Shadow Zones (u_2_2)
+  stepMeteorStrikes(world, dt);
+  if (world.endingResult) return;
+
   if (stats.orbitCount > 0) {
     world.orbitAngle += dt * 3.6;
     for (const idStr of Object.keys(world.orbitHitCooldowns)) {
@@ -798,6 +1432,7 @@ export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: numbe
         delete world.orbitHitCooldowns[id];
       }
     }
+
     const orbDist = 2.15;
     for (let o = 0; o < 2; o++) {
       const a = world.orbitAngle + o * Math.PI;
@@ -808,8 +1443,22 @@ export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: numbe
         if (!enemy || world.orbitHitCooldowns[enemy.id]) continue;
         if (Math.hypot(enemy.pos.x - ox, enemy.pos.z - oz) <= enemy.radius + 0.45) {
           world.orbitHitCooldowns[enemy.id] = 0.45;
-          const pushA = Math.atan2(enemy.pos.z - world.player.pos.z, enemy.pos.x - world.player.pos.x);
+          const pushA = Math.atan2(
+            enemy.pos.z - world.player.pos.z,
+            enemy.pos.x - world.player.pos.x,
+          );
           damageEnemyById(world, enemy.id, 18 * stats.orbitCount, pushA, 4.5, 0);
+        }
+      }
+      if (world.boss && !world.orbitHitCooldowns[world.boss.id]) {
+        if (Math.hypot(world.boss.pos.x - ox, world.boss.pos.z - oz) <= world.boss.radius + 0.45) {
+          world.orbitHitCooldowns[world.boss.id] = 0.45;
+          const pushB = Math.atan2(
+            world.boss.pos.z - world.player.pos.z,
+            world.boss.pos.x - world.player.pos.x,
+          );
+          damageBoss(world, 18 * stats.orbitCount, pushB, 1.2);
+          if (world.endingResult) return;
         }
       }
     }
@@ -829,6 +1478,14 @@ export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: numbe
         damageEnemyById(world, enemy.id, 22 * dt, 0, 0, 0);
       }
     }
+    if (
+      world.boss &&
+      Math.hypot(world.boss.pos.x - node.pos.x, world.boss.pos.z - node.pos.z) <=
+        world.boss.radius + 0.55
+    ) {
+      damageBoss(world, 22 * dt, 0, 0);
+      if (world.endingResult) return;
+    }
   }
 
   for (let z = world.shadowZones.length - 1; z >= 0; z--) {
@@ -839,18 +1496,41 @@ export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: numbe
       continue;
     }
     for (const enemy of world.enemies) {
-      if (Math.hypot(enemy.pos.x - zone.pos.x, enemy.pos.z - zone.pos.z) <= zone.radius + enemy.radius) {
+      if (
+        Math.hypot(enemy.pos.x - zone.pos.x, enemy.pos.z - zone.pos.z) <=
+        zone.radius + enemy.radius
+      ) {
         enemy.slowTimer = Math.max(enemy.slowTimer, 0.25);
       }
     }
+    if (
+      world.boss &&
+      Math.hypot(world.boss.pos.x - zone.pos.x, world.boss.pos.z - zone.pos.z) <=
+        zone.radius + world.boss.radius
+    ) {
+      world.boss.slowTimer = Math.max(world.boss.slowTimer, 0.25);
+    }
   }
 
-  // 6. Periodic Enemy Spawning
-  world.enemySpawnTimer -= dt;
-  if (world.enemySpawnTimer <= 0 && world.enemies.length < 24) {
-    const count = 1 + Math.floor(world.runState.currentNight * 0.55);
-    spawnEnemyWave(world, count, false, world.runState.currentNight >= 3);
-    world.enemySpawnTimer = Math.max(1.8, 3.6 - world.runState.currentNight * 0.22);
+  // 6. Periodic Enemy Spawning (during COMBAT Nights 1-7)
+  if (world.phase === 'COMBAT') {
+    world.enemySpawnTimer -= dt;
+    if (world.enemySpawnTimer <= 0 && world.enemies.length < 24) {
+      const count = 1 + Math.floor(world.runState.currentNight * 0.55);
+      spawnEnemyWave(
+        world,
+        count,
+        world.runState.currentNight >= 5 && world.nextEntityId % 5 === 0,
+        world.runState.currentNight >= 3,
+      );
+      world.enemySpawnTimer = Math.max(1.65, 3.6 - world.runState.currentNight * 0.22);
+    }
+  }
+
+  // 6b. Boss Fight AI (Night 8)
+  if (world.phase === 'BOSS_FIGHT') {
+    stepBossAi(world, dt);
+    if (world.isGameOver || world.phase !== 'BOSS_FIGHT') return;
   }
 
   // 7. Step Enemies AI, Ranged Shooting, Knockback & Collisions
@@ -859,6 +1539,11 @@ export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: numbe
     if (!enemy) continue;
     enemy.hitFlashTimer = Math.max(0, enemy.hitFlashTimer - dt);
     enemy.slowTimer = Math.max(0, enemy.slowTimer - dt);
+    enemy.freezeTimer = Math.max(0, enemy.freezeTimer - dt);
+
+    if (enemy.freezeTimer > 0) {
+      continue;
+    }
 
     const targetPos: Vec2 = enemy.kind === 'thief' ? { x: 0, z: 0 } : world.player.pos;
     const dx = targetPos.x - enemy.pos.x;
@@ -872,7 +1557,6 @@ export function stepWorld(world: GameWorldState, input: WorldInput, rawDt: numbe
       enemy.speed * world.enemySpeedMultiplier * world.nightModifiers.enemySpeedMult * slowScale;
 
     if (enemy.kind === 'ranged') {
-      // Kite at ~7.2m and fire dark-red projectiles periodically
       let moveSign = 1;
       if (dist < 5.0) moveSign = -0.6;
       else if (dist <= 8.0) moveSign = 0;

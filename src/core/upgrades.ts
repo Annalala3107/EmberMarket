@@ -1,7 +1,7 @@
 import type { GameWorldState, UpgradeOffer } from './types.ts';
 
 /**
- * Day 2 Complete Upgrade Catalog:
+ * Complete MVP Upgrade Catalog:
  * - Set 0 (Solo: Lửa Tàn Độc Hành) — 4 upgrades
  * - Set 1 (npc_ash: Gã Buôn Tro) — 4 upgrades
  * - Set 2 (npc_shadow: Bà Lão Khâu Bóng) — 4 upgrades
@@ -150,6 +150,10 @@ export function getUpgradeById(id: string): UpgradeOffer | undefined {
   return UPGRADE_CATALOG.find((u) => u.id === id);
 }
 
+export function getSoloUpgrades(): UpgradeOffer[] {
+  return UPGRADE_CATALOG.filter((u) => u.npcId === 'solo');
+}
+
 export function countUpgrade(owned: string[], id: string): number {
   let count = 0;
   for (const item of owned) {
@@ -159,26 +163,40 @@ export function countUpgrade(owned: string[], id: string): number {
 }
 
 /**
- * Picks an unowned upgrade (falls back to full catalog if all 12 are owned).
- * If player repeatedly skipped trades (skipStreak >= 2), surfaces Set 0 Solo upgrades per GDD 3.2.
+ * Picks an unowned upgrade:
+ * - GDD 3.3 Exclusivity: In Night 7+, if contractedNPC is signed, ONLY that partner appears!
+ * - GDD 3.2 Solo Streak: If player skipped >= 2 trades consecutively (and no exclusive contract), surfaces Set 0 Solo.
  */
 export function pickUpgradeOffer(
   world: GameWorldState,
   forcedNpcId?: 'solo' | 'npc_ash' | 'npc_shadow',
 ): UpgradeOffer {
+  const contracted =
+    world.runState.contractedNPC === 'npc_ash' || world.runState.contractedNPC === 'npc_shadow'
+      ? world.runState.contractedNPC
+      : null;
+
   const targetNpc =
     forcedNpcId ??
-    (world.skipStreak >= 2
-      ? 'solo'
-      : world.nextEntityId % 2 === 0
-        ? 'npc_ash'
-        : 'npc_shadow');
+    (contracted && world.runState.currentNight >= 7
+      ? contracted
+      : world.skipStreak >= 2
+        ? 'solo'
+        : world.nextEntityId % 2 === 0
+          ? 'npc_ash'
+          : 'npc_shadow');
 
   const unownedByNpc = UPGRADE_CATALOG.filter(
     (u) => u.npcId === targetNpc && !world.runState.ownedUpgrades.includes(u.id),
   );
   if (unownedByNpc.length > 0) {
     return unownedByNpc[world.nextEntityId % unownedByNpc.length];
+  }
+
+  // If contracted in Night 7+ and all 4 items of partner are owned, allow partner duplicates rather than breaking exclusivity
+  if (contracted && world.runState.currentNight >= 7 && !forcedNpcId) {
+    const partnerPool = UPGRADE_CATALOG.filter((u) => u.npcId === contracted);
+    return partnerPool[world.nextEntityId % partnerPool.length] ?? UPGRADE_CATALOG[4];
   }
 
   const anyUnowned = UPGRADE_CATALOG.filter((u) => !world.runState.ownedUpgrades.includes(u.id));

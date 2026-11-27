@@ -23,6 +23,11 @@ canvas {
   width: 100%;
   height: 100%;
   cursor: crosshair;
+  transition: filter 450ms ease;
+}
+
+canvas.is-noir-canvas {
+  filter: grayscale(1) contrast(1.3) brightness(0.82);
 }
 
 .frenzy-vignette {
@@ -100,11 +105,67 @@ canvas {
 .dot--orange { background: #f97316; }
 .dot--yellow { background: #facc15; }
 
+/* Boss Top Center HUD */
+.boss-hud {
+  flex: 1;
+  max-width: 500px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: rgba(18, 9, 28, 0.9);
+  border: 1.5px solid rgba(232, 121, 249, 0.55);
+  border-radius: 12px;
+  padding: 10px 16px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+}
+
+.boss-hud-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 800;
+  color: #f5d0fe;
+  letter-spacing: 0.03em;
+}
+
+.boss-bar-track {
+  width: 100%;
+  height: 12px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.boss-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #be123c, #e11d48, #c084fc);
+  transition: width 90ms linear;
+}
+
+.boss-quit-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  margin-top: 4px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1.5px solid #fde047;
+  background: linear-gradient(90deg, #1c1917, #422006);
+  color: #fef08a;
+  font-size: 12px;
+  font-weight: 800;
+  text-align: center;
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.4);
+}
+.boss-quit-btn:hover {
+  background: #713f12;
+}
+
 .hud-stats {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  min-width: 250px;
+  min-width: 255px;
 }
 
 .stat-row {
@@ -132,6 +193,7 @@ canvas {
 .bar-fill--fire { background: linear-gradient(90deg, #ea580c, #fbbf24); }
 .bar-fill--frenzy { background: linear-gradient(90deg, #dc2626, #f97316); }
 .bar-fill--dash { background: linear-gradient(90deg, #2563eb, #60a5fa); }
+.bar-fill--ult { background: linear-gradient(90deg, #9333ea, #f472b6); }
 
 .frenzy-pill {
   display: none;
@@ -161,7 +223,7 @@ canvas {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
-  max-width: 250px;
+  max-width: 255px;
 }
 
 .upgrade-chip {
@@ -175,7 +237,7 @@ canvas {
 
 .banner-toast {
   align-self: center;
-  background: rgba(15, 23, 42, 0.88);
+  background: rgba(15, 23, 42, 0.9);
   border: 1px solid rgba(251, 191, 36, 0.45);
   color: #fef3c7;
   padding: 8px 16px;
@@ -185,6 +247,172 @@ canvas {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
 }
 
+/* Night 6 Exclusive Contract Dock */
+.contract-dock {
+  position: fixed;
+  left: 50%;
+  bottom: 58px;
+  transform: translateX(-50%);
+  width: min(940px, 94vw);
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: rgba(10, 12, 22, 0.93);
+  border: 1.5px solid rgba(250, 204, 21, 0.6);
+  border-radius: 14px;
+  padding: 13px 16px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.72);
+  z-index: 20;
+}
+
+.contract-dock-header {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #fde047;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+.contract-dock-header span {
+  font-size: 12px;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+
+.contract-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.contract-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 7px;
+  background: rgba(24, 30, 46, 0.92);
+  border: 1.5px solid rgba(250, 204, 21, 0.28);
+  border-radius: 10px;
+  padding: 10px 12px;
+  transition: border-color 140ms ease, transform 140ms ease;
+}
+.contract-card.is-near {
+  border-color: #fde047;
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.35);
+  transform: translateY(-2px);
+}
+.contract-card--solo {
+  border-color: rgba(249, 115, 22, 0.38);
+}
+.contract-card--solo.is-near {
+  border-color: #fb923c;
+  box-shadow: 0 0 18px rgba(249, 115, 22, 0.4);
+}
+
+.contract-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 800;
+  color: #fef08a;
+}
+
+.contract-trades {
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #e2e8f0;
+}
+
+.contract-pitch {
+  font-size: 11.5px;
+  font-style: italic;
+  color: #cbd5e1;
+  line-height: 1.35;
+}
+
+.contract-ult {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: rgba(15, 23, 42, 0.85);
+  border-radius: 7px;
+  padding: 6px 8px;
+}
+.contract-ult strong {
+  font-size: 12px;
+  color: #f5d0fe;
+}
+.contract-ult span {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.contract-sign-btn {
+  cursor: pointer;
+  border: 1px solid #facc15;
+  background: rgba(161, 98, 7, 0.52);
+  color: #fef9c3;
+  border-radius: 7px;
+  padding: 7px 10px;
+  font-size: 12px;
+  font-weight: 800;
+}
+.contract-sign-btn:hover {
+  background: rgba(202, 138, 4, 0.78);
+}
+.contract-sign-btn--solo {
+  border-color: #fb923c;
+  background: rgba(154, 52, 18, 0.6);
+}
+.contract-sign-btn--solo:hover {
+  background: rgba(194, 65, 12, 0.85);
+}
+
+.solo-picker-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #fdba74;
+  margin-bottom: 8px;
+}
+
+.solo-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.solo-pick-btn {
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  background: rgba(30, 41, 59, 0.94);
+  border: 1px solid rgba(251, 146, 60, 0.55);
+  border-radius: 8px;
+  padding: 8px 11px;
+  color: #f8fafc;
+  text-align: left;
+}
+.solo-pick-btn:hover {
+  background: rgba(154, 52, 18, 0.55);
+  border-color: #fdba74;
+}
+.solo-pick-btn strong {
+  font-size: 12.5px;
+  color: #fed7aa;
+}
+.solo-pick-btn span {
+  font-size: 11.5px;
+  color: #cbd5e1;
+}
+
+/* Floating NPC Trade Card */
 .npc-popup {
   position: fixed;
   transform: translate(-50%, -100%);
@@ -346,14 +574,14 @@ canvas {
   position: fixed;
   right: 20px;
   bottom: 62px;
-  width: 340px;
-  max-height: 70vh;
+  width: 355px;
+  max-height: 75vh;
   overflow-y: auto;
   pointer-events: auto;
   display: none;
   flex-direction: column;
   gap: 8px;
-  background: rgba(9, 13, 22, 0.95);
+  background: rgba(9, 13, 22, 0.96);
   border: 1px solid rgba(96, 165, 250, 0.55);
   border-radius: 12px;
   padding: 12px;
@@ -374,6 +602,13 @@ canvas {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
+}
+.debug-meta-note {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(148, 163, 184, 0.2);
+  font-size: 11.5px;
+  color: #fde047;
 }
 .sandbox-btn {
   cursor: pointer;
@@ -470,6 +705,114 @@ canvas {
 }
 .receipt-skip-btn:hover {
   background: #44403c;
+}
+
+/* Ending Dossier & Noir Resignation Modal */
+.ending-modal {
+  position: fixed;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(4, 6, 12, 0.84);
+  pointer-events: auto;
+  z-index: 32;
+}
+.ending-modal.is-open {
+  display: flex;
+}
+.ending-card {
+  width: min(500px, 92vw);
+  background: linear-gradient(180deg, #131829, #0b0f1c);
+  border: 2px solid #facc15;
+  border-radius: 16px;
+  padding: 24px 28px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.85);
+}
+.ending-card.is-noir {
+  background: #0b0b0c;
+  border-color: #e5e7eb;
+  color: #f3f4f6;
+  font-family: 'Consolas', 'Courier New', monospace;
+}
+.ending-badge {
+  display: inline-block;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(250, 204, 21, 0.18);
+  color: #fde047;
+  margin-bottom: 10px;
+}
+.ending-card.is-noir .ending-badge {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+.ending-card h2 {
+  margin: 0;
+  font-size: 22px;
+  color: #fef08a;
+}
+.ending-card.is-noir h2 {
+  color: #ffffff;
+}
+.ending-subtitle {
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #c084fc;
+}
+.ending-card.is-noir .ending-subtitle {
+  color: #9ca3af;
+}
+.ending-story {
+  margin: 14px 0;
+  padding: 12px 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border-left: 3px solid #facc15;
+  border-radius: 6px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: #e2e8f0;
+}
+.ending-card.is-noir .ending-story {
+  border-left-color: #f3f4f6;
+  color: #e5e7eb;
+}
+.ending-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px 14px;
+  padding: 10px 0;
+  border-top: 1px dashed rgba(148, 163, 184, 0.3);
+  border-bottom: 1px dashed rgba(148, 163, 184, 0.3);
+  font-size: 12.5px;
+}
+.ending-stats div {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+.ending-stats span {
+  color: #94a3b8;
+}
+.ending-reward {
+  margin-top: 12px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #86efac;
+}
+.ending-card.is-noir .ending-reward {
+  color: #d1d5db;
+}
+.ending-restart-btn {
+  margin-top: 16px;
+  width: 100%;
+  padding: 10px 16px;
+  font-size: 13.5px;
+  font-weight: 800;
 }
 
 .gameover-modal {

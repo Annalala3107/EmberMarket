@@ -3,19 +3,22 @@ import {
   ARENA_RADIUS,
   CAMPFIRE_COLLISION_RADIUS,
   CAMPFIRE_DELIVERY_RADIUS,
+  CONTRACT_RING_INTERACT_RADIUS,
 } from '../core/constants.ts';
-import type { EnemyEntity, EnemyKind, GameWorldState, Vec2 } from '../core/types.ts';
+import type { EnemyEntity, EnemyKind, GameWorldState, PartnerNpcId, Vec2 } from '../core/types.ts';
 import { countUpgrade } from '../core/upgrades.ts';
 import { getLightRadiusForFire, isEmberFrenzy } from '../core/world.ts';
 import { getAtmosphereForNight } from '../data/atmosphere.ts';
 import {
   createAshNpcSprite,
+  createBossInspectorSprite,
   createCampfireFrames,
   createDeadTreeSprite,
   createEliteSprite,
   createGroundTexture,
   createGruntSprite,
   createLanternPostSprite,
+  createMeteorSprite,
   createPlayerSprite,
   createProjectileSprite,
   createRangedSprite,
@@ -67,10 +70,11 @@ function createBillboardStandee(
 }
 
 /**
- * True 2.5D Renderer:
+ * True 2.5D Renderer (Days 1–3 MVP):
  * - 3D Circular Stone Floor + Dynamic PointLight + 3D Pixel Silhouette Shadows + FogExp2
- * - Red Ash Rain particles (Nights 3-5) & Purple Eclipse tint (Nights 7+)
- * - 2D Pixel Billboard Standees for Player, Grunts, Thieves, Ranged Cultists, Elites, NPCs & Campfire
+ * - Red Ash Rain particles (Nights 3–5) & Purple Eclipse particles (Nights 7–8)
+ * - Night 6 Semicircle Contract Standees, Ultimate Meteor Rain & Shadow Stitch VFX
+ * - Night 8 Debt Inspector Boss Standee + Crimson Dash Telegraph + Noir Filter (Ending 9)
  */
 export class ArenaScene {
   private readonly container: HTMLElement;
@@ -87,6 +91,10 @@ export class ArenaScene {
   private readonly enemyTexMap: Record<EnemyKind, THREE.CanvasTexture>;
   private readonly enemyFlashTexMap: Record<EnemyKind, THREE.CanvasTexture>;
   private readonly npcTexMap: Record<'solo' | 'npc_ash' | 'npc_shadow', THREE.CanvasTexture>;
+  private readonly bossP1Tex: THREE.CanvasTexture;
+  private readonly bossP2Tex: THREE.CanvasTexture;
+  private readonly bossFlashTex: THREE.CanvasTexture;
+  private readonly meteorTex: THREE.CanvasTexture;
   private readonly projTex: THREE.CanvasTexture;
   private readonly woodTex: THREE.CanvasTexture;
   private readonly fireFrames: THREE.CanvasTexture[];
@@ -104,7 +112,6 @@ export class ArenaScene {
   private readonly lightRadiusRing: THREE.Mesh;
   private readonly deliveryRing: THREE.Mesh;
 
-  // Red Ash Rain Particle System (Nights 3-5)
   private readonly ashParticles: THREE.Points;
   private readonly ashPositions: Float32Array;
   private readonly ashCount = 160;
@@ -119,11 +126,25 @@ export class ArenaScene {
   private readonly shockwaveMeshes = new Map<number, THREE.Mesh>();
   private readonly trailStandees = new Map<number, THREE.Mesh>();
   private readonly shadowZoneMeshes = new Map<number, THREE.Mesh>();
+  private readonly meteorGroups = new Map<
+    number,
+    { root: THREE.Group; standee: THREE.Mesh; ring: THREE.Mesh }
+  >();
 
   private npcGroup: THREE.Group | null = null;
   private npcStandee: THREE.Mesh | null = null;
   private npcLight: THREE.PointLight | null = null;
   private currentNpcKind: string | null = null;
+
+  private contractGroup: THREE.Group | null = null;
+  private readonly contractStandees = new Map<
+    PartnerNpcId,
+    { standee: THREE.Mesh; disc: THREE.Mesh }
+  >();
+
+  private bossGroup: THREE.Group | null = null;
+  private bossStandee: THREE.Mesh | null = null;
+  private bossTelegraphMesh: THREE.Mesh | null = null;
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -133,7 +154,10 @@ export class ArenaScene {
 
   constructor(container: HTMLElement) {
     this.container = container;
-    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: false,
+      powerPreference: 'high-performance',
+    });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(container.clientWidth, container.clientHeight);
     this.renderer.shadowMap.enabled = true;
@@ -186,6 +210,10 @@ export class ArenaScene {
       npc_ash: createAshNpcSprite(),
       npc_shadow: createShadowNpcSprite(),
     };
+    this.bossP1Tex = createBossInspectorSprite(false, false);
+    this.bossP2Tex = createBossInspectorSprite(false, true);
+    this.bossFlashTex = createBossInspectorSprite(true, false);
+    this.meteorTex = createMeteorSprite();
     this.projTex = createProjectileSprite();
     this.woodTex = createSoulWoodSprite();
     this.fireFrames = createCampfireFrames();
@@ -416,6 +444,10 @@ export class ArenaScene {
   public update(world: GameWorldState, dt: number): void {
     const t = world.elapsedTime;
 
+    // Noir filter for Ending 9 (Nghỉ Việc Ngang)
+    const isNoir = Boolean(world.phase === 'ENDING' && world.endingResult?.isNoir);
+    this.renderer.domElement.classList.toggle('is-noir-canvas', isNoir);
+
     if (world.runState.currentNight !== this.currentNightTheme) {
       this.currentNightTheme = world.runState.currentNight;
       const preset = getAtmosphereForNight(world.runState.currentNight);
@@ -427,8 +459,8 @@ export class ArenaScene {
       this.groundMat.color.setHex(preset.groundTint);
     }
 
-    // Ash rain in Nights 3+
-    const showAsh = world.runState.currentNight >= 3;
+    // Ash / Eclipse particles in Nights 3+
+    const showAsh = world.runState.currentNight >= 3 && !isNoir;
     this.ashParticles.visible = showAsh;
     if (showAsh) {
       const mat = this.ashParticles.material as THREE.PointsMaterial;
@@ -465,8 +497,10 @@ export class ArenaScene {
       this.alignBillboard(prop, 1, 0, 1);
     }
 
-    // Campfire & Light Radius (boosted by u_0_3 Đèn Lồng Quá Tải)
-    const fireRatio = Math.max(0.08, world.runState.fireLevel / 100);
+    // Campfire & Light Radius
+    const fireGone = world.runState.fireLevel <= 0;
+    this.fireStandee.visible = !fireGone;
+    const fireRatio = fireGone ? 0.02 : Math.max(0.08, world.runState.fireLevel / 100);
     const lanternCount = countUpgrade(world.runState.ownedUpgrades, 'u_0_3');
     const lightR = getLightRadiusForFire(world.runState.fireLevel, lanternCount);
     this.lightRadiusRing.scale.set(lightR, 1, lightR);
@@ -477,12 +511,16 @@ export class ArenaScene {
     this.alignBillboard(this.fireStandee, 1, 0, fireScale);
     this.fireStandee.scale.x = fireScale;
 
-    const flicker = Math.sin(t * 14) * 1.8 + Math.cos(t * 21) * 1.1;
-    this.fireLight.intensity = (50 + lanternCount * 12) * fireRatio + flicker;
+    const flicker = fireGone ? 0 : Math.sin(t * 14) * 1.8 + Math.cos(t * 21) * 1.1;
+    this.fireLight.intensity = fireGone ? 2.5 : (50 + lanternCount * 12) * fireRatio + flicker;
     this.fireLight.distance = lightR * 2.05;
 
     (this.deliveryRing.material as THREE.MeshBasicMaterial).opacity =
-      world.carryingWoodCount > 0 ? 0.58 + Math.sin(t * 8) * 0.2 : 0.16;
+      world.phase === 'NIGHT_6_CONTRACT' && world.contractState?.playerNearSolo
+        ? 0.72 + Math.sin(t * 10) * 0.18
+        : world.carryingWoodCount > 0
+          ? 0.58 + Math.sin(t * 8) * 0.2
+          : 0.16;
 
     // Player Standee
     const frenzy = isEmberFrenzy(world.runState.fireLevel);
@@ -541,6 +579,8 @@ export class ArenaScene {
     }
 
     this.syncEnemies(world, t);
+    this.syncBoss(world, t);
+    this.syncNight6Contract(world, t);
     this.syncProjectiles(world, t);
     this.syncWoods(world, t);
     this.syncNpc(world, t);
@@ -592,9 +632,10 @@ export class ArenaScene {
 
       const target = enemy.kind === 'thief' ? { x: 0, z: 0 } : world.player.pos;
       const flip: 1 | -1 = target.x >= enemy.pos.x ? 1 : -1;
-      const speedMult = enemy.slowTimer > 0 ? 0.5 : 1.0;
-      const hop = Math.abs(Math.sin(t * 11 * speedMult + enemy.id)) * 0.1;
-      const wobble = Math.sin(t * 11 * speedMult + enemy.id) * 0.08;
+      const isFrozen = enemy.freezeTimer > 0;
+      const speedMult = isFrozen ? 0 : enemy.slowTimer > 0 ? 0.5 : 1.0;
+      const hop = isFrozen ? 0 : Math.abs(Math.sin(t * 11 * speedMult + enemy.id)) * 0.1;
+      const wobble = isFrozen ? 0 : Math.sin(t * 11 * speedMult + enemy.id) * 0.08;
 
       entry.root.position.set(enemy.pos.x, 0, enemy.pos.z);
       entry.standee.position.y = hop;
@@ -605,6 +646,10 @@ export class ArenaScene {
         mat.map = this.enemyFlashTexMap[entry.kind];
         mat.emissive.setHex(0xffffff);
         mat.emissiveIntensity = 0.9;
+      } else if (isFrozen) {
+        mat.map = this.enemyTexMap[entry.kind];
+        mat.emissive.setHex(0xa855f7);
+        mat.emissiveIntensity = 0.88;
       } else if (enemy.slowTimer > 0) {
         mat.map = this.enemyTexMap[entry.kind];
         mat.emissive.setHex(0x9333ea);
@@ -621,6 +666,196 @@ export class ArenaScene {
         this.scene.remove(entry.root);
         this.enemyGroups.delete(id);
       }
+    }
+  }
+
+  private syncBoss(world: GameWorldState, t: number): void {
+    const boss = world.boss;
+    if (!boss) {
+      if (this.bossGroup) {
+        this.scene.remove(this.bossGroup);
+        this.bossGroup = null;
+        this.bossStandee = null;
+      }
+      if (this.bossTelegraphMesh) {
+        this.scene.remove(this.bossTelegraphMesh);
+        this.bossTelegraphMesh.geometry.dispose();
+        (this.bossTelegraphMesh.material as THREE.Material).dispose();
+        this.bossTelegraphMesh = null;
+      }
+      return;
+    }
+
+    if (!this.bossGroup) {
+      const group = new THREE.Group();
+      this.bossStandee = createBillboardStandee(this.bossP1Tex, 3.05, 3.25, false);
+      group.add(this.bossStandee);
+
+      const auraGeo = new THREE.RingGeometry(boss.radius * 0.9, boss.radius * 1.25, 36);
+      auraGeo.rotateX(-Math.PI / 2);
+      const aura = new THREE.Mesh(
+        auraGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0xe11d48,
+          transparent: true,
+          opacity: 0.65,
+          side: THREE.DoubleSide,
+        }),
+      );
+      aura.position.y = 0.03;
+      group.add(aura);
+
+      const quitRingGeo = new THREE.RingGeometry(3.72, 3.82, 48);
+      quitRingGeo.rotateX(-Math.PI / 2);
+      const quitRing = new THREE.Mesh(
+        quitRingGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0xfef08a,
+          transparent: true,
+          opacity: 0.22,
+          side: THREE.DoubleSide,
+        }),
+      );
+      quitRing.position.y = 0.025;
+      quitRing.name = 'quitRing';
+      group.add(quitRing);
+
+      this.bossGroup = group;
+      this.scene.add(group);
+    }
+
+    this.bossGroup.position.set(boss.pos.x, 0, boss.pos.z);
+
+    const quitRing = this.bossGroup.getObjectByName('quitRing') as THREE.Mesh | undefined;
+    if (quitRing) {
+      (quitRing.material as THREE.MeshBasicMaterial).opacity = world.canSellFinalFire
+        ? 0.55 + Math.sin(t * 12) * 0.2
+        : 0.14;
+    }
+
+    if (this.bossStandee) {
+      const flip: 1 | -1 = world.player.pos.x >= boss.pos.x ? 1 : -1;
+      const isFrozen = boss.freezeTimer > 0;
+      const stride = isFrozen ? 0 : Math.abs(Math.sin(t * 9)) * 0.14;
+      const tilt = isFrozen ? 0 : Math.sin(t * 9) * 0.06;
+      this.bossStandee.position.y = stride;
+      this.alignBillboard(this.bossStandee, flip, tilt, 1);
+
+      const bMat = this.bossStandee.material as THREE.MeshStandardMaterial;
+      if (boss.hitFlashTimer > 0) {
+        bMat.map = this.bossFlashTex;
+        bMat.emissive.setHex(0xffffff);
+        bMat.emissiveIntensity = 0.92;
+      } else if (isFrozen) {
+        bMat.map = boss.phase === 2 ? this.bossP2Tex : this.bossP1Tex;
+        bMat.emissive.setHex(0xa855f7);
+        bMat.emissiveIntensity = 0.85;
+      } else {
+        bMat.map = boss.phase === 2 ? this.bossP2Tex : this.bossP1Tex;
+        bMat.emissive.setHex(boss.phase === 2 ? 0xc026d3 : 0x4c1d95);
+        bMat.emissiveIntensity = boss.phase === 2 ? 0.52 : 0.32;
+      }
+    }
+
+    // Telegraph lane on ground before Boss Dash Charge
+    if (boss.intent === 'TELEGRAPH_CHARGE') {
+      if (!this.bossTelegraphMesh) {
+        const laneGeo = new THREE.PlaneGeometry(boss.chargeLength, 2.0);
+        laneGeo.translate(boss.chargeLength / 2, 0, 0);
+        laneGeo.rotateX(-Math.PI / 2);
+        const laneMat = new THREE.MeshBasicMaterial({
+          color: 0xf43f5e,
+          transparent: true,
+          opacity: 0.45,
+          side: THREE.DoubleSide,
+        });
+        this.bossTelegraphMesh = new THREE.Mesh(laneGeo, laneMat);
+        this.scene.add(this.bossTelegraphMesh);
+      }
+      this.bossTelegraphMesh.visible = true;
+      this.bossTelegraphMesh.position.set(boss.chargeOrigin.x, 0.04, boss.chargeOrigin.z);
+      this.bossTelegraphMesh.rotation.y = -Math.atan2(boss.chargeDir.z, boss.chargeDir.x);
+      (this.bossTelegraphMesh.material as THREE.MeshBasicMaterial).opacity =
+        0.38 + Math.abs(Math.sin(t * 24)) * 0.36;
+    } else if (this.bossTelegraphMesh) {
+      this.bossTelegraphMesh.visible = false;
+    }
+  }
+
+  private syncNight6Contract(world: GameWorldState, t: number): void {
+    if (world.phase !== 'NIGHT_6_CONTRACT' || !world.contractState) {
+      if (this.contractGroup) {
+        this.scene.remove(this.contractGroup);
+        this.contractGroup = null;
+        this.contractStandees.clear();
+      }
+      return;
+    }
+
+    if (!this.contractGroup) {
+      const group = new THREE.Group();
+      for (const cand of world.contractState.candidates) {
+        const sub = new THREE.Group();
+        sub.position.set(cand.pos.x, 0, cand.pos.z);
+
+        const tex = this.npcTexMap[cand.npcId];
+        const standee = createBillboardStandee(tex, 2.1, 2.2, false);
+        const mat = standee.material as THREE.MeshStandardMaterial;
+        mat.emissive.setHex(0xf59e0b);
+        mat.emissiveIntensity = 0.45;
+        sub.add(standee);
+
+        const ringGeo = new THREE.RingGeometry(
+          CONTRACT_RING_INTERACT_RADIUS - 0.14,
+          CONTRACT_RING_INTERACT_RADIUS,
+          48,
+        );
+        ringGeo.rotateX(-Math.PI / 2);
+        const ring = new THREE.Mesh(
+          ringGeo,
+          new THREE.MeshBasicMaterial({
+            color: 0xfacc15,
+            transparent: true,
+            opacity: 0.9,
+            side: THREE.DoubleSide,
+          }),
+        );
+        ring.position.y = 0.03;
+        sub.add(ring);
+
+        const discGeo = new THREE.CircleGeometry(CONTRACT_RING_INTERACT_RADIUS, 48);
+        discGeo.rotateX(-Math.PI / 2);
+        const disc = new THREE.Mesh(
+          discGeo,
+          new THREE.MeshBasicMaterial({
+            color: 0xfacc15,
+            transparent: true,
+            opacity: 0.15,
+            side: THREE.DoubleSide,
+          }),
+        );
+        disc.position.y = 0.02;
+        sub.add(disc);
+
+        const spot = new THREE.PointLight(0xfde047, 14, 8.5, 1.5);
+        spot.position.set(0, 2.4, 0);
+        sub.add(spot);
+
+        group.add(sub);
+        this.contractStandees.set(cand.npcId, { standee, disc });
+      }
+      this.contractGroup = group;
+      this.scene.add(group);
+    }
+
+    for (const cand of world.contractState.candidates) {
+      const entry = this.contractStandees.get(cand.npcId);
+      if (!entry) continue;
+      const flip: 1 | -1 = world.player.pos.x >= cand.pos.x ? 1 : -1;
+      this.alignBillboard(entry.standee, flip, Math.sin(t * 4 + cand.pos.x) * 0.04, 1);
+      (entry.disc.material as THREE.MeshBasicMaterial).opacity = cand.playerNear
+        ? 0.34 + Math.sin(t * 9) * 0.08
+        : 0.13;
     }
   }
 
@@ -789,7 +1024,7 @@ export class ArenaScene {
       }
     }
 
-    // 2. Shockwaves & u_1_2 Crimson Explosions
+    // 2. Shockwaves (Gold / Fire / Crimson / Purple)
     const waveIds = new Set<number>();
     for (const w of world.shockwaves) {
       waveIds.add(w.id);
@@ -797,7 +1032,14 @@ export class ArenaScene {
       if (!mesh) {
         const geo = new THREE.RingGeometry(0.75, 1.0, 48);
         geo.rotateX(-Math.PI / 2);
-        const hex = w.color === 'gold' ? 0xfacc15 : w.color === 'crimson' ? 0xef4444 : 0xfb923c;
+        const hex =
+          w.color === 'gold'
+            ? 0xfacc15
+            : w.color === 'crimson'
+              ? 0xef4444
+              : w.color === 'purple'
+                ? 0xc084fc
+                : 0xfb923c;
         const mat = new THREE.MeshBasicMaterial({
           color: hex,
           transparent: true,
@@ -846,7 +1088,7 @@ export class ArenaScene {
       }
     }
 
-    // 4. Shadow Slow Zones (u_2_2 Kéo Cắt Không Gian)
+    // 4. Shadow Slow Zones (u_2_2)
     const zoneIds = new Set<number>();
     for (const zone of world.shadowZones) {
       zoneIds.add(zone.id);
@@ -875,6 +1117,61 @@ export class ArenaScene {
         this.shadowZoneMeshes.delete(id);
       }
     }
+
+    // 5. Ultimate Ash Meteors (ult_ash_meteor)
+    const meteorIds = new Set<number>();
+    for (const m of world.meteors) {
+      meteorIds.add(m.id);
+      let entry = this.meteorGroups.get(m.id);
+      if (!entry) {
+        const root = new THREE.Group();
+        root.position.set(m.pos.x, 0, m.pos.z);
+
+        const standee = createBillboardStandee(this.meteorTex, 1.9, 1.9, true);
+        root.add(standee);
+
+        const ringGeo = new THREE.CircleGeometry(m.radius, 36);
+        ringGeo.rotateX(-Math.PI / 2);
+        const ring = new THREE.Mesh(
+          ringGeo,
+          new THREE.MeshBasicMaterial({
+            color: 0xf97316,
+            transparent: true,
+            opacity: 0.42,
+            side: THREE.DoubleSide,
+          }),
+        );
+        ring.position.y = 0.035;
+        root.add(ring);
+
+        entry = { root, standee, ring };
+        this.meteorGroups.set(m.id, entry);
+        this.scene.add(root);
+      }
+
+      if (!m.exploded) {
+        const fallRatio = Math.max(0, m.delayTimer / Math.max(0.05, m.maxDelay));
+        entry.standee.visible = true;
+        entry.standee.position.y = 0.3 + fallRatio * 10.5;
+        this.alignBillboard(entry.standee, 1, t * 8, 1);
+        (entry.ring.material as THREE.MeshBasicMaterial).opacity = 0.28 + (1 - fallRatio) * 0.4;
+      } else {
+        entry.standee.visible = false;
+        (entry.ring.material as THREE.MeshBasicMaterial).opacity = Math.max(
+          0,
+          m.impactTimer * 0.9,
+        );
+      }
+    }
+    for (const [id, entry] of this.meteorGroups.entries()) {
+      if (!meteorIds.has(id)) {
+        this.scene.remove(entry.root);
+        entry.standee.geometry.dispose();
+        entry.ring.geometry.dispose();
+        (entry.ring.material as THREE.Material).dispose();
+        this.meteorGroups.delete(id);
+      }
+    }
   }
 
   public resize(width: number, height: number): void {
@@ -889,6 +1186,10 @@ export class ArenaScene {
     this.groundTexture.dispose();
     this.playerTex.dispose();
     this.playerFlashTex.dispose();
+    this.bossP1Tex.dispose();
+    this.bossP2Tex.dispose();
+    this.bossFlashTex.dispose();
+    this.meteorTex.dispose();
     this.projTex.dispose();
     this.woodTex.dispose();
     this.treeTex.dispose();

@@ -30,3 +30,13 @@ export const NPC_WAIT_DURATION = 9.0;
 export const NPC_SHOCKWAVE_RADIUS = 8.5;
 export const NPC_SPAWN_INTERVAL = 18.0;
 export const NIGHT_DURATION_SECONDS = 45.0;
+
+// Day 3: Night 6 Contract, Ultimates & Night 8 Boss
+export const CONTRACT_RING_INTERACT_RADIUS = 2.6;
+export const SOLO_FIRE_INTERACT_RADIUS = 2.8;
+
+export const BOSS_MAX_HP = 1350;
+export const BOSS_RADIUS = 1.05;
+export const BOSS_BASE_SPEED = 2.85;
+export const BOSS_SELL_FIRE_RADIUS = 3.8;
+export const GREED_ENDING_FIRE_SOLD_THRESHOLD = 250;
