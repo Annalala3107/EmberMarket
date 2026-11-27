@@ -134,19 +134,6 @@ export class HudOverlay {
           </div>
         </div>
 
-        <div class="boss-hud" data-boss-hud style="display: none">
-          <div class="boss-hud-header">
-            <span data-boss-title>👔 THANH TRA NỢ — TẬP ĐOÀN ÂM PHỦ</span>
-            <span data-boss-hp-text>1350 / 1350</span>
-          </div>
-          <div class="boss-bar-track">
-            <div class="boss-bar-fill" data-boss-hp-fill style="width: 100%"></div>
-          </div>
-          <button class="boss-quit-btn" data-boss-quit style="display: none">
-            🪪 Đang áp sát Boss! Bấm [Phím F] Bán 100% Ngọn Lửa Cuối (Nghỉ Việc Ngang)
-          </button>
-        </div>
-
         <div class="hud-badge hud-stats">
           <div>
             <div class="stat-row">
@@ -198,6 +185,19 @@ export class HudOverlay {
       </div>
 
       <div class="banner-toast" data-banner style="display: none"></div>
+
+      <div class="boss-hud" data-boss-hud style="display: none">
+        <div class="boss-hud-header">
+          <span data-boss-title>👔 THANH TRA NỢ — TẬP ĐOÀN ÂM PHỦ</span>
+          <span data-boss-hp-text>1350 / 1350</span>
+        </div>
+        <div class="boss-bar-track">
+          <div class="boss-bar-fill" data-boss-hp-fill style="width: 100%"></div>
+        </div>
+        <button class="boss-quit-btn" data-boss-quit style="display: none">
+          🪪 Đang áp sát Boss! Bấm [Phím F] Bán 100% Ngọn Lửa Cuối (Nghỉ Việc Ngang)
+        </button>
+      </div>
 
       <div class="hud-bottom">
         <div class="controls-hint">

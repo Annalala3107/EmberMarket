@@ -105,24 +105,30 @@ canvas.is-noir-canvas {
 .dot--orange { background: #f97316; }
 .dot--yellow { background: #facc15; }
 
-/* Boss Top Center HUD */
+/* Boss Wide Bar (Bottom-Center Souls/Hades style, never obstructs top arena) */
 .boss-hud {
-  flex: 1;
-  max-width: 500px;
+  position: fixed;
+  left: 50%;
+  bottom: 66px;
+  transform: translateX(-50%);
+  width: min(490px, 90vw);
   display: flex;
   flex-direction: column;
   gap: 6px;
-  background: rgba(18, 9, 28, 0.9);
-  border: 1.5px solid rgba(232, 121, 249, 0.55);
+  background: rgba(18, 9, 28, 0.92);
+  border: 1.5px solid rgba(232, 121, 249, 0.6);
   border-radius: 12px;
   padding: 10px 16px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.68);
+  z-index: 15;
 }
 
 .boss-hud-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
+  white-space: nowrap;
   font-size: 13px;
   font-weight: 800;
   color: #f5d0fe;
