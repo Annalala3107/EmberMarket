@@ -1,0 +1,23 @@
+{
+  "name": "ember-market",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Chợ Đêm Ranh Giới (Ember Market) - 2.5D Action Roguelike & Risk-Reward Trading",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.170.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.0",
+    "vitest": "^2.1.8"
+  }
+}
