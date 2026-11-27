@@ -44,30 +44,19 @@ function textureFromGrid(grid: string[], palette: Palette): THREE.CanvasTexture 
   return finalizePixelTexture(canvas);
 }
 
-/**
- * 🔵 BẠN (Kẻ Gác Đèn) — 20x20 2D Pixel Sprite (Tông Xanh Lam rõ nét + viền tối sắc cạnh).
- */
+/** 🔵 BẠN (Kẻ Gác Đèn) */
 export function createPlayerSprite(flashWhite = false): THREE.CanvasTexture {
   const palette: Palette = flashWhite
-    ? {
-        o: '#ffffff',
-        B: '#ffffff',
-        b: '#ffffff',
-        L: '#ffffff',
-        s: '#ffffff',
-        e: '#ffffff',
-        g: '#ffffff',
-        y: '#ffffff',
-      }
+    ? { o: '#ffffff', B: '#ffffff', b: '#ffffff', L: '#ffffff', s: '#ffffff', e: '#ffffff', g: '#ffffff', y: '#ffffff' }
     : {
-        o: '#0b132b', // Crisp dark pixel outline
-        B: '#2563eb', // Primary royal blue cloak/hat
-        b: '#1d4ed8', // Shaded blue
-        L: '#60a5fa', // Highlight cyan-blue
-        s: '#0f172a', // Shadowed face under brim
-        e: '#fef08a', // Glowing pixel eyes
-        g: '#f97316', // Small lantern frame
-        y: '#fde047', // Lantern core light
+        o: '#0b132b',
+        B: '#2563eb',
+        b: '#1d4ed8',
+        L: '#60a5fa',
+        s: '#0f172a',
+        e: '#fef08a',
+        g: '#f97316',
+        y: '#fde047',
       };
 
   const grid = [
@@ -96,19 +85,17 @@ export function createPlayerSprite(flashWhite = false): THREE.CanvasTexture {
   return textureFromGrid(grid, palette);
 }
 
-/**
- * 🔴 QUÁI CÀN (Grunt) — 18x18 2D Pixel Sprite (Quỷ Đỏ có sừng).
- */
+/** 🔴 QUÁI CÀN (Grunt) */
 export function createGruntSprite(flashWhite = false): THREE.CanvasTexture {
   const palette: Palette = flashWhite
     ? { o: '#ffffff', R: '#ffffff', r: '#ffffff', L: '#ffffff', e: '#ffffff', h: '#ffffff' }
     : {
         o: '#1f0808',
-        R: '#ef4444', // Vivid Red
-        r: '#b91c1c', // Deep Red shade
-        L: '#f87171', // Highlight Red
-        e: '#fef08a', // Yellow eyes
-        h: '#fecaca', // Horns
+        R: '#ef4444',
+        r: '#b91c1c',
+        L: '#f87171',
+        e: '#fef08a',
+        h: '#fecaca',
       };
 
   const grid = [
@@ -133,9 +120,7 @@ export function createGruntSprite(flashWhite = false): THREE.CanvasTexture {
   return textureFromGrid(grid, palette);
 }
 
-/**
- * 🔴 KẺ TRỘM THAN (Fire Thief) — 16x16 2D Pixel Sprite (Bướm lửa / Tiểu quỷ Đỏ Hồng).
- */
+/** 🔴 KẺ TRỘM THAN (Fire Thief) */
 export function createThiefSprite(flashWhite = false): THREE.CanvasTexture {
   const palette: Palette = flashWhite
     ? { o: '#ffffff', R: '#ffffff', L: '#ffffff', e: '#ffffff' }
@@ -162,9 +147,43 @@ export function createThiefSprite(flashWhite = false): THREE.CanvasTexture {
   return textureFromGrid(grid, palette);
 }
 
-/**
- * 🔴 QUÁI TINH ANH (Elite) — 22x22 2D Pixel Sprite (Giáp sĩ Đỏ Thẫm khổng lồ).
- */
+/** 🔴 QUÁI ĐÁNH XA (Ranged Cultist Đỏ mũ nhọn cầm trượng) */
+export function createRangedSprite(flashWhite = false): THREE.CanvasTexture {
+  const palette: Palette = flashWhite
+    ? { o: '#ffffff', R: '#ffffff', D: '#ffffff', L: '#ffffff', e: '#ffffff', p: '#ffffff', s: '#ffffff' }
+    : {
+        o: '#1a0612',
+        R: '#e11d48',
+        D: '#881337',
+        L: '#fda4af',
+        e: '#fde047',
+        p: '#c084fc',
+        s: '#78350f',
+      };
+
+  const grid = [
+    '.......oooo.......',
+    '......oLLRRo......',
+    '.....oLLRRRRo.....',
+    '....oLLRRRRRRo....',
+    '..oooRRRRRRRRooo..',
+    '....oossssssoo....',
+    '....osee..eeso....',
+    '...oLLRRRRRRDDo.p.',
+    '..oLLRRRRRRRRDosp.',
+    '..oLLRRRRRRRRDos..',
+    '..oLLRRRRRRRRDos..',
+    '...oLRRRRRRRDDos..',
+    '...oLRRRRRRRDDos..',
+    '....oDDD..DDDo.o..',
+    '....oooo..oooo....',
+    '..................',
+  ];
+
+  return textureFromGrid(grid, palette);
+}
+
+/** 🔴 QUÁI TINH ANH (Elite) */
 export function createEliteSprite(flashWhite = false): THREE.CanvasTexture {
   const palette: Palette = flashWhite
     ? { o: '#ffffff', R: '#ffffff', D: '#ffffff', L: '#ffffff', e: '#ffffff', h: '#ffffff' }
@@ -201,35 +220,30 @@ export function createEliteSprite(flashWhite = false): THREE.CanvasTexture {
   return textureFromGrid(grid, palette);
 }
 
-/**
- * 🟡 NPC GIAO DỊCH — 20x22 2D Pixel Sprite (Thương nhân Áo Vàng đội mũ chóp).
- */
-export function createNpcSprite(): THREE.CanvasTexture {
+/** 🟡 NPC 1: GÃ BUÔN TRO (npc_ash — Áo choàng vàng cam rách, vác bao lửa sau lưng) */
+export function createAshNpcSprite(): THREE.CanvasTexture {
   const palette: Palette = {
-    o: '#241a04',
-    Y: '#facc15', // Bright Gold/Yellow
-    y: '#ca8a04', // Shaded Gold
-    L: '#fef08a', // Highlight Yellow
-    h: '#451a03', // Dark Merchant Hat
-    s: '#1c1917', // Mask shadow
-    e: '#ffffff', // Glowing eyes
+    o: '#241404',
+    Y: '#facc15',
+    y: '#ca8a04',
+    L: '#fef08a',
+    f: '#ea580c',
+    F: '#fb923c',
+    s: '#1c1917',
+    e: '#ffffff',
   };
 
   const grid = [
     '......oooooooo......',
-    '.....ohhhhhhhho.....',
-    '.....ohhhhhhhho.....',
     '.....oLLLLLLLLo.....',
-    '..oooohhhhhhhhhoooo.',
-    '.....oossssssoo.....',
-    '.....osee..eeso.....',
-    '.....oossssssoo.....',
-    '....oLLYYYYYYyyo....',
-    '...oLLYYYYYYYYyyo...',
-    '..oLLYYYYYYYYYYyyo..',
-    '..oLLYYYooooYYYYyo..',
-    '..oLLYYYYYYYYYYyyo..',
-    '..oLLYYYYYYYYYYyyo..',
+    '....oLYYYYYYYYyo....',
+    '...ooossssssssooo...',
+    '.....ossee.eesso....',
+    '....ooossssssooo....',
+    '.ffoLLYYYYYYYYyyo...',
+    'fFFoLLYYYYYYYYyyyo..',
+    'fFFoLLYYYYYYYYyyyo..',
+    'offoLLYYYYYYYYyyyo..',
     '...oLLYYYYYYYYyyo...',
     '...oLLYYYYYYYYyyo...',
     '....oyyy....yyyo....',
@@ -239,19 +253,97 @@ export function createNpcSprite(): THREE.CanvasTexture {
   return textureFromGrid(grid, palette);
 }
 
-/**
- * 🟠 LỬA TRẠI (Campfire) — 3 frames 18x18 2D Pixel Sprite (Ngọn lửa Cam bập bùng).
- */
+/** 🟡 NPC 2: BÀ LÃO KHÂU BÓNG (npc_shadow — Lưng còng, áo vàng tím, cầm kéo bạc lớn) */
+export function createShadowNpcSprite(): THREE.CanvasTexture {
+  const palette: Palette = {
+    o: '#1a1026',
+    Y: '#fde047',
+    y: '#a16207',
+    p: '#a855f7',
+    s: '#e2e8f0',
+    k: '#1c1917',
+    e: '#f0abfc',
+  };
+
+  const grid = [
+    '....oooooooo........',
+    '...oYYYYYYYYo.......',
+    '..oYYYYYYYYYYo......',
+    '..ookkkkkkkkoo......',
+    '..okee...eekoo......',
+    '..ooYYYYYYYYYo...ss.',
+    '.oYYYYppppYYYYo.s..s',
+    'oYYYYppppppYYYYoss..',
+    'oYYYYppppppYYYYo.ss.',
+    '.oYYYYppppYYYYo.s..s',
+    '..oYYYYYYYYYYo...ss.',
+    '...oyyy..yyyo.......',
+    '...oooo..oooo.......',
+  ];
+
+  return textureFromGrid(grid, palette);
+}
+
+/** 🟡 NPC ĐỘC HÀNH (Set 0: Lửa Tàn Độc Hành — Tinh linh Lửa Vàng) */
+export function createSoloNpcSprite(): THREE.CanvasTexture {
+  const palette: Palette = {
+    o: '#291504',
+    Y: '#fef08a',
+    O: '#f59e0b',
+    r: '#ea580c',
+    w: '#ffffff',
+  };
+
+  const grid = [
+    '......oooo......',
+    '.....oYYYYo.....',
+    '....oYYwwYYo....',
+    '...oOYYYYYYOo...',
+    '..orOYYYYYYOro..',
+    '..orOOYYYYOOro..',
+    '...orOOOOOOro...',
+    '....orOOOOro....',
+    '.....oorroo.....',
+    '.......oo.......',
+  ];
+
+  return textureFromGrid(grid, palette);
+}
+
+/** Đạn quái đánh xa (Tối giản hình cầu pixel đỏ tím) */
+export function createProjectileSprite(): THREE.CanvasTexture {
+  const palette: Palette = {
+    o: '#1f0514',
+    R: '#f43f5e',
+    p: '#e879f9',
+    w: '#fff1f2',
+  };
+
+  const grid = [
+    '..oooo..',
+    '.oRRRRo.',
+    'oRRppRRo',
+    'oRpwwpRo',
+    'oRpwwpRo',
+    'oRRppRRo',
+    '.oRRRRo.',
+    '..oooo..',
+  ];
+
+  return textureFromGrid(grid, palette);
+}
+
+/** 🟠 LỬA TRẠI (Campfire) */
 export function createCampfireFrames(): THREE.CanvasTexture[] {
   const palette: Palette = {
     o: '#1c1008',
     w: '#78350f',
     W: '#451a03',
-    r: '#ea580c', // Deep Orange
-    O: '#f97316', // Bright Orange
-    y: '#facc15', // Golden Flame
-    Y: '#fef9c3', // Hot Core
-    s: '#475569', // Stone ring
+    r: '#ea580c',
+    O: '#f97316',
+    y: '#facc15',
+    Y: '#fef9c3',
+    s: '#475569',
   };
 
   const frames: string[][] = [
@@ -308,9 +400,7 @@ export function createCampfireFrames(): THREE.CanvasTexture[] {
   return frames.map((g) => textureFromGrid(g, palette));
 }
 
-/**
- * 🟠 CỦI HỒN (Soul Wood) — 12x12 2D Pixel Sprite (Khúc củi cháy cam rực).
- */
+/** 🟠 CỦI HỒN (Soul Wood) */
 export function createSoulWoodSprite(): THREE.CanvasTexture {
   const palette: Palette = {
     o: '#271205',
@@ -332,9 +422,6 @@ export function createSoulWoodSprite(): THREE.CanvasTexture {
   return textureFromGrid(grid, palette);
 }
 
-/**
- * Cây khô 2D Cutout & Cột đèn ranh giới 2D Cutout quanh rìa sân (tạo chiều sâu 2.5D chuẩn Don't Starve / Cult of the Lamb).
- */
 export function createDeadTreeSprite(): THREE.CanvasTexture {
   const palette: Palette = {
     o: '#090d16',
@@ -385,9 +472,6 @@ export function createLanternPostSprite(): THREE.CanvasTexture {
   return textureFromGrid(grid, palette);
 }
 
-/**
- * Mặt sân đá cuội Pixel Art 64x64 (`NearestFilter`).
- */
 export function createGroundTexture(): THREE.CanvasTexture {
   const canvas = createPixelCanvas(64, 64);
   const ctx = canvas.getContext('2d');

@@ -32,7 +32,7 @@ export interface PlayerBody {
   isMoving: boolean;
 }
 
-export type EnemyKind = 'grunt' | 'thief' | 'elite';
+export type EnemyKind = 'grunt' | 'thief' | 'ranged' | 'elite';
 
 export interface EnemyEntity {
   id: number;
@@ -44,6 +44,17 @@ export interface EnemyEntity {
   speed: number;
   radius: number;
   hitFlashTimer: number;
+  attackTimer: number;
+  slowTimer: number;
+}
+
+export interface EnemyProjectile {
+  id: number;
+  pos: Vec2;
+  vel: Vec2;
+  radius: number;
+  damage: number;
+  life: number;
 }
 
 export interface SoulWoodEntity {
@@ -52,11 +63,23 @@ export interface SoulWoodEntity {
   value: number;
 }
 
-export type BargainPenaltyKind = 'spawn_elite' | 'enemy_haste' | 'fire_drain_up';
+export type BargainPenaltyKind =
+  | 'spawn_elite'
+  | 'spawn_ranged'
+  | 'enemy_haste_night'
+  | 'enemy_haste_perm'
+  | 'fire_drain_perm'
+  | 'range_down_night'
+  | 'damage_down_night'
+  | 'wood_block_20s'
+  | 'small_wood_pickup'
+  | 'dash_cd_up'
+  | 'lose_hp_1'
+  | 'move_speed_down';
 
 export interface UpgradeOffer {
   id: string;
-  npcId: string;
+  npcId: 'solo' | 'npc_ash' | 'npc_shadow';
   npcName: string;
   icon: string;
   name: string;
@@ -68,6 +91,7 @@ export interface UpgradeOffer {
 
 export interface NpcTraderEntity {
   id: number;
+  npcId: 'solo' | 'npc_ash' | 'npc_shadow';
   pos: Vec2;
   truceRadius: number;
   timer: number;
@@ -93,10 +117,32 @@ export interface ShockwaveEffect {
   maxRadius: number;
   timer: number;
   maxTimer: number;
-  color: 'gold' | 'fire';
+  color: 'gold' | 'fire' | 'crimson';
+}
+
+export interface ShadowZone {
+  id: number;
+  pos: Vec2;
+  radius: number;
+  timer: number;
+}
+
+export interface NightReceiptState {
+  completedNight: number;
+  timer: number;
+  maxTimer: number;
+  line: string;
+  feeAmount: number;
+  killsThisNight: number;
 }
 
 export type TradeChoice = 'BUY' | 'BARGAIN' | 'LEAVE';
+
+export interface NightScopedModifiers {
+  rangeMult: number;
+  damageMult: number;
+  enemySpeedMult: number;
+}
 
 export interface WorldInput {
   move: Vec2;
@@ -110,12 +156,15 @@ export interface GameWorldState {
   runState: PlayerRunState;
   player: PlayerBody;
   enemies: EnemyEntity[];
+  projectiles: EnemyProjectile[];
   woods: SoulWoodEntity[];
   carryingWoodCount: number;
   carryingWoodValue: number;
   activeNpc: NpcTraderEntity | null;
+  npcBark: { text: string; pos: Vec2; timer: number } | null;
   slashes: SlashEffect[];
   shockwaves: ShockwaveEffect[];
+  shadowZones: ShadowZone[];
   aimAngle: number;
   attackCooldown: number;
   iframeTimer: number;
@@ -123,14 +172,25 @@ export interface GameWorldState {
   elapsedTime: number;
   nightTimer: number;
   nightDuration: number;
+  nightKillsCount: number;
+  receiptState: NightReceiptState | null;
   enemySpawnTimer: number;
   npcSpawnTimer: number;
   enemySpeedMultiplier: number;
   fireDrainMultiplier: number;
+  playerSpeedPenalty: number;
+  dashCooldownBonus: number;
+  smallWoodPenaltyCount: number;
+  woodBlockTimer: number;
+  willpowerCooldown: number;
+  reviveUsed: boolean;
+  skipStreak: number;
+  nightModifiers: NightScopedModifiers;
   orbitAngle: number;
   orbitHitCooldowns: Record<number, number>;
   dashTrailNodes: Array<{ id: number; pos: Vec2; timer: number }>;
   killsCount: number;
+  godMode: boolean;
   isGameOver: boolean;
   gameOverReason: string | null;
   bannerText: string | null;

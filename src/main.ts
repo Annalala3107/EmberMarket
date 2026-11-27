@@ -2,8 +2,12 @@ import './style.css';
 import type { TradeChoice, Vec2 } from './core/types.ts';
 import {
   createInitialWorld,
+  enterNightReceipt,
+  grantUpgradeForDebug,
+  jumpToNight,
   resolveNpcTrade,
-  spawnEnemyWave,
+  skipNightReceipt,
+  spawnEnemy,
   spawnNpcTrader,
   stepWorld,
   tryPlayerDash,
@@ -47,19 +51,29 @@ function bootstrap(): void {
 
   const hud = new HudOverlay(app, {
     onTradeChoice: handleTrade,
-    onSpawnNpc: () => {
-      if (!world.activeNpc) {
-        spawnNpcTrader(world);
+    onSkipReceipt: () => skipNightReceipt(world),
+    onJumpNight: (night) => jumpToNight(world, night),
+    onSpawnNpc: (npcId) => {
+      if (world.activeNpc) {
+        world.activeNpc = null;
       }
+      spawnNpcTrader(world, npcId);
     },
-    onSpawnWave: () => {
-      spawnEnemyWave(world, 4, true);
+    onSpawnEnemy: (kind) => {
+      spawnEnemy(world, kind);
     },
+    onTriggerReceipt: () => enterNightReceipt(world),
     onToggleFrenzy: () => {
       world.runState.fireLevel = world.runState.fireLevel < 30 ? 85 : 25;
     },
     onRefuelFire: () => {
       world.runState.fireLevel = Math.min(100, world.runState.fireLevel + 30);
+    },
+    onToggleGodMode: () => {
+      world.godMode = !world.godMode;
+    },
+    onGrantUpgrade: (id) => {
+      grantUpgradeForDebug(world, id);
     },
     onRestart: restartRun,
   });
@@ -67,6 +81,18 @@ function bootstrap(): void {
   const onKeyDown = (event: KeyboardEvent): void => {
     pressedKeys.add(event.code);
     if (event.repeat) return;
+
+    if (event.code === 'F1') {
+      event.preventDefault();
+      hud.toggleDebugDrawer();
+      return;
+    }
+
+    if (world.phase === 'NIGHT_RECEIPT' && event.code === 'Space') {
+      event.preventDefault();
+      skipNightReceipt(world);
+      return;
+    }
 
     if (event.code === 'ShiftLeft' || event.code === 'ShiftRight' || event.code === 'Space') {
       tryPlayerDash(world, readMoveInput());
@@ -76,14 +102,6 @@ function bootstrap(): void {
       handleTrade('BARGAIN');
     } else if (event.code === 'Digit3') {
       handleTrade('LEAVE');
-    } else if (event.code === 'KeyT') {
-      if (!world.activeNpc) spawnNpcTrader(world);
-    } else if (event.code === 'KeyG') {
-      spawnEnemyWave(world, 4, true);
-    } else if (event.code === 'KeyF') {
-      world.runState.fireLevel = world.runState.fireLevel < 30 ? 85 : 25;
-    } else if (event.code === 'KeyH') {
-      world.runState.fireLevel = Math.min(100, world.runState.fireLevel + 30);
     } else if (event.code === 'KeyR') {
       restartRun();
     }
@@ -152,7 +170,11 @@ function bootstrap(): void {
     singleAttackQueued = false;
 
     arenaScene.update(world, Math.min(rawDt, 0.05));
-    hud.update(world, arenaScene.getNpcScreenCoords(world));
+    hud.update(
+      world,
+      arenaScene.getNpcScreenCoords(world),
+      arenaScene.getBarkScreenCoords(world),
+    );
 
     rafId = requestAnimationFrame(tick);
   };

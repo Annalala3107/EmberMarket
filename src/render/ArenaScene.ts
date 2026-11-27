@@ -9,14 +9,18 @@ import { countUpgrade } from '../core/upgrades.ts';
 import { getLightRadiusForFire, isEmberFrenzy } from '../core/world.ts';
 import { getAtmosphereForNight } from '../data/atmosphere.ts';
 import {
+  createAshNpcSprite,
   createCampfireFrames,
   createDeadTreeSprite,
   createEliteSprite,
   createGroundTexture,
   createGruntSprite,
   createLanternPostSprite,
-  createNpcSprite,
   createPlayerSprite,
+  createProjectileSprite,
+  createRangedSprite,
+  createShadowNpcSprite,
+  createSoloNpcSprite,
   createSoulWoodSprite,
   createThiefSprite,
 } from './spriteGenerator.ts';
@@ -25,11 +29,9 @@ export interface ScreenProjection {
   x: number;
   y: number;
   inViewport: boolean;
+  edgeAngle: number;
 }
 
-/**
- * Helper that builds a flat 2D Cutout / Pixel-Art Standee Plane that casts 3D PointLight shadows.
- */
 function createBillboardStandee(
   texture: THREE.CanvasTexture,
   width: number,
@@ -37,7 +39,6 @@ function createBillboardStandee(
   unlit = false,
 ): THREE.Mesh {
   const geo = new THREE.PlaneGeometry(width, height);
-  // Shift pivot to bottom center (y = 0 at feet!) so standees stand cleanly on the 3D ground
   geo.translate(0, height / 2, 0);
 
   const mat = unlit
@@ -66,10 +67,10 @@ function createBillboardStandee(
 }
 
 /**
- * True 2.5D Renderer (Cult of the Lamb / Don't Starve style):
- * - 3D Circular Stone Floor + Dynamic 3D PointLight + 3D Cast Shadows + FogExp2
- * - ALL Characters, Enemies, NPC, Campfire, Soul Wood & Perimeter Props are flat 2D Pixel-Art
- *   Billboard Standees (`NearestFilter`) facing the tilted camera!
+ * True 2.5D Renderer:
+ * - 3D Circular Stone Floor + Dynamic PointLight + 3D Pixel Silhouette Shadows + FogExp2
+ * - Red Ash Rain particles (Nights 3-5) & Purple Eclipse tint (Nights 7+)
+ * - 2D Pixel Billboard Standees for Player, Grunts, Thieves, Ranged Cultists, Elites, NPCs & Campfire
  */
 export class ArenaScene {
   private readonly container: HTMLElement;
@@ -79,19 +80,19 @@ export class ArenaScene {
   private readonly ambientLight: THREE.AmbientLight;
   private readonly fireLight: THREE.PointLight;
 
-  // Textures
   private readonly groundTexture: THREE.CanvasTexture;
+  private readonly groundMat: THREE.MeshStandardMaterial;
   private readonly playerTex: THREE.CanvasTexture;
   private readonly playerFlashTex: THREE.CanvasTexture;
   private readonly enemyTexMap: Record<EnemyKind, THREE.CanvasTexture>;
   private readonly enemyFlashTexMap: Record<EnemyKind, THREE.CanvasTexture>;
-  private readonly npcTex: THREE.CanvasTexture;
+  private readonly npcTexMap: Record<'solo' | 'npc_ash' | 'npc_shadow', THREE.CanvasTexture>;
+  private readonly projTex: THREE.CanvasTexture;
   private readonly woodTex: THREE.CanvasTexture;
   private readonly fireFrames: THREE.CanvasTexture[];
   private readonly treeTex: THREE.CanvasTexture;
   private readonly postTex: THREE.CanvasTexture;
 
-  // 2.5D Standees & Props
   private readonly perimeterBillboards: THREE.Mesh[] = [];
   private readonly playerRoot: THREE.Group;
   private readonly playerStandee: THREE.Mesh;
@@ -103,19 +104,29 @@ export class ArenaScene {
   private readonly lightRadiusRing: THREE.Mesh;
   private readonly deliveryRing: THREE.Mesh;
 
-  private readonly enemyGroups = new Map<number, { root: THREE.Group; standee: THREE.Mesh; kind: EnemyKind }>();
+  // Red Ash Rain Particle System (Nights 3-5)
+  private readonly ashParticles: THREE.Points;
+  private readonly ashPositions: Float32Array;
+  private readonly ashCount = 160;
+
+  private readonly enemyGroups = new Map<
+    number,
+    { root: THREE.Group; standee: THREE.Mesh; kind: EnemyKind }
+  >();
+  private readonly projectileStandees = new Map<number, THREE.Mesh>();
   private readonly woodStandees = new Map<number, THREE.Mesh>();
   private readonly slashMeshes = new Map<number, THREE.Mesh>();
   private readonly shockwaveMeshes = new Map<number, THREE.Mesh>();
   private readonly trailStandees = new Map<number, THREE.Mesh>();
+  private readonly shadowZoneMeshes = new Map<number, THREE.Mesh>();
 
   private npcGroup: THREE.Group | null = null;
   private npcStandee: THREE.Mesh | null = null;
   private npcLight: THREE.PointLight | null = null;
+  private currentNpcKind: string | null = null;
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-  // Slightly tighter 38° FOV at ~42° angle gives authentic diorama / 2.5D paper-stage look!
   private readonly cameraOffset = new THREE.Vector3(0, 14.5, 16.0);
   private readonly cameraTarget = new THREE.Vector3(0, 0, 0);
   private currentNightTheme = -1;
@@ -133,7 +144,7 @@ export class ArenaScene {
     this.scene = new THREE.Scene();
     const preset = getAtmosphereForNight(1);
     this.scene.background = new THREE.Color(preset.fogColor);
-    this.scene.fog = new THREE.FogExp2(preset.fogColor, 0.025);
+    this.scene.fog = new THREE.FogExp2(preset.fogColor, preset.fogDensity * 0.65);
 
     const aspect = container.clientWidth / Math.max(1, container.clientHeight);
     this.camera = new THREE.PerspectiveCamera(38, aspect, 0.1, 120);
@@ -143,53 +154,57 @@ export class ArenaScene {
     this.ambientLight = new THREE.AmbientLight(preset.ambientColor, 0.95);
     this.scene.add(this.ambientLight);
 
-    const moonLight = new THREE.DirectionalLight(0x9ec5ff, 0.38);
+    const moonLight = new THREE.DirectionalLight(0x9ec5ff, 0.36);
     moonLight.position.set(-6, 16, 10);
     this.scene.add(moonLight);
 
-    this.fireLight = new THREE.PointLight(0xff8c38, 52, 30, 1.35);
+    this.fireLight = new THREE.PointLight(preset.fireLightColor, 52, 30, 1.35);
     this.fireLight.position.set(0, 2.3, 0);
     this.fireLight.castShadow = true;
     this.fireLight.shadow.mapSize.set(1024, 1024);
     this.fireLight.shadow.bias = -0.002;
     this.scene.add(this.fireLight);
 
-    // Initialize 2D Pixel Art Textures (`NearestFilter`)
+    // 2D Pixel Art Textures
     this.groundTexture = createGroundTexture();
     this.playerTex = createPlayerSprite(false);
     this.playerFlashTex = createPlayerSprite(true);
     this.enemyTexMap = {
       grunt: createGruntSprite(false),
       thief: createThiefSprite(false),
+      ranged: createRangedSprite(false),
       elite: createEliteSprite(false),
     };
     this.enemyFlashTexMap = {
       grunt: createGruntSprite(true),
       thief: createThiefSprite(true),
+      ranged: createRangedSprite(true),
       elite: createEliteSprite(true),
     };
-    this.npcTex = createNpcSprite();
+    this.npcTexMap = {
+      solo: createSoloNpcSprite(),
+      npc_ash: createAshNpcSprite(),
+      npc_shadow: createShadowNpcSprite(),
+    };
+    this.projTex = createProjectileSprite();
     this.woodTex = createSoulWoodSprite();
     this.fireFrames = createCampfireFrames();
     this.treeTex = createDeadTreeSprite();
     this.postTex = createLanternPostSprite();
 
-    // 3D Arena Floor (receives 3D shadows from 2D pixel sprites!)
+    // Ground Floor
     const groundGeo = new THREE.CircleGeometry(ARENA_RADIUS, 64);
     groundGeo.rotateX(-Math.PI / 2);
-    const groundMesh = new THREE.Mesh(
-      groundGeo,
-      new THREE.MeshStandardMaterial({
-        map: this.groundTexture,
-        color: 0xb8cce0,
-        roughness: 0.95,
-        metalness: 0.02,
-      }),
-    );
+    this.groundMat = new THREE.MeshStandardMaterial({
+      map: this.groundTexture,
+      color: preset.groundTint,
+      roughness: 0.95,
+      metalness: 0.02,
+    });
+    const groundMesh = new THREE.Mesh(groundGeo, this.groundMat);
     groundMesh.receiveShadow = true;
     this.scene.add(groundMesh);
 
-    // Arena Border Ring
     const borderGeo = new THREE.RingGeometry(ARENA_RADIUS - 0.2, ARENA_RADIUS + 0.22, 64);
     borderGeo.rotateX(-Math.PI / 2);
     const borderMesh = new THREE.Mesh(
@@ -201,7 +216,7 @@ export class ArenaScene {
 
     this.build2DPerimeterCutouts();
 
-    // Dynamic Orange Light Radius Ring on Floor
+    // Dynamic Light Radius & Delivery Ring
     const lightRingGeo = new THREE.RingGeometry(0.97, 1.0, 64);
     lightRingGeo.rotateX(-Math.PI / 2);
     this.lightRadiusRing = new THREE.Mesh(
@@ -216,7 +231,6 @@ export class ArenaScene {
     this.lightRadiusRing.position.y = 0.025;
     this.scene.add(this.lightRadiusRing);
 
-    // Campfire Delivery Ring on Floor
     const delivGeo = new THREE.RingGeometry(
       CAMPFIRE_DELIVERY_RADIUS - 0.08,
       CAMPFIRE_DELIVERY_RADIUS,
@@ -235,9 +249,14 @@ export class ArenaScene {
     this.deliveryRing.position.y = 0.025;
     this.scene.add(this.deliveryRing);
 
-    // 🟠 Central 2.5D Campfire Billboard Standee + flat stone ring
+    // Central Campfire
     const stoneBase = new THREE.Mesh(
-      new THREE.CylinderGeometry(CAMPFIRE_COLLISION_RADIUS * 0.85, CAMPFIRE_COLLISION_RADIUS, 0.14, 12),
+      new THREE.CylinderGeometry(
+        CAMPFIRE_COLLISION_RADIUS * 0.85,
+        CAMPFIRE_COLLISION_RADIUS,
+        0.14,
+        12,
+      ),
       new THREE.MeshStandardMaterial({ color: 0x2c3342, roughness: 0.98 }),
     );
     stoneBase.position.y = 0.07;
@@ -248,12 +267,11 @@ export class ArenaScene {
     this.fireStandee.position.set(0, 0.08, 0);
     this.scene.add(this.fireStandee);
 
-    // 🔵 Player 2.5D Standee (Flat 2D Blue Pixel Sprite + Ground Aim Indicator)
+    // Player Standee
     this.playerRoot = new THREE.Group();
     this.playerStandee = createBillboardStandee(this.playerTex, 1.75, 1.75, false);
     this.playerRoot.add(this.playerStandee);
 
-    // Subtle ground shadow/foot disc + flat aim arrow on ground (keeps aim readable in 2.5D!)
     this.playerAimRing = new THREE.Group();
     const footRingGeo = new THREE.RingGeometry(0.45, 0.56, 24);
     footRingGeo.rotateX(-Math.PI / 2);
@@ -279,12 +297,10 @@ export class ArenaScene {
     this.playerAimRing.add(arrow);
     this.playerRoot.add(this.playerAimRing);
 
-    // Carried Soul Wood 2D Icons floating neatly behind/above player
     this.carryStackGroup = new THREE.Group();
     this.playerRoot.add(this.carryStackGroup);
     this.scene.add(this.playerRoot);
 
-    // Orbiting 2D Fire Sprites (u_1_3)
     this.orbitGroup = new THREE.Group();
     const orb1 = createBillboardStandee(this.woodTex, 0.75, 0.75, true);
     orb1.position.set(2.15, 0.35, 0);
@@ -293,6 +309,27 @@ export class ArenaScene {
     this.orbitGroup.add(orb1, orb2);
     this.orbitGroup.visible = false;
     this.scene.add(this.orbitGroup);
+
+    // Ash Rain Particles (visible in Nights 3+)
+    this.ashPositions = new Float32Array(this.ashCount * 3);
+    for (let i = 0; i < this.ashCount; i++) {
+      this.ashPositions[i * 3] = ((i * 73) % 32) - 16;
+      this.ashPositions[i * 3 + 1] = ((i * 29) % 10) + 0.5;
+      this.ashPositions[i * 3 + 2] = ((i * 53) % 32) - 16;
+    }
+    const ashGeo = new THREE.BufferGeometry();
+    ashGeo.setAttribute('position', new THREE.BufferAttribute(this.ashPositions, 3));
+    this.ashParticles = new THREE.Points(
+      ashGeo,
+      new THREE.PointsMaterial({
+        color: 0xfb7185,
+        size: 0.16,
+        transparent: true,
+        opacity: 0.78,
+      }),
+    );
+    this.ashParticles.visible = false;
+    this.scene.add(this.ashParticles);
   }
 
   private build2DPerimeterCutouts(): void {
@@ -313,7 +350,6 @@ export class ArenaScene {
     }
   }
 
-  /** Aligns a 2D Standee Mesh as a paper-cutout billboard facing the camera. */
   private alignBillboard(
     mesh: THREE.Object3D,
     flipX: 1 | -1 = 1,
@@ -346,9 +382,8 @@ export class ArenaScene {
     return null;
   }
 
-  public getNpcScreenCoords(world: GameWorldState): ScreenProjection | null {
-    if (!world.activeNpc) return null;
-    const v = new THREE.Vector3(world.activeNpc.pos.x, 2.35, world.activeNpc.pos.z);
+  public projectWorldToScreen(pos: Vec2, heightY = 2.2): ScreenProjection {
+    const v = new THREE.Vector3(pos.x, heightY, pos.z);
     v.project(this.camera);
 
     const width = this.container.clientWidth;
@@ -358,11 +393,24 @@ export class ArenaScene {
     const inViewport =
       v.z < 1 && rawX >= 40 && rawX <= width - 40 && rawY >= 40 && rawY <= height - 40;
 
+    const edgeAngle = Math.atan2(rawY - height / 2, rawX - width / 2);
+
     return {
       x: Math.max(60, Math.min(width - 60, rawX)),
       y: Math.max(60, Math.min(height - 60, rawY)),
       inViewport,
+      edgeAngle,
     };
+  }
+
+  public getNpcScreenCoords(world: GameWorldState): ScreenProjection | null {
+    if (!world.activeNpc) return null;
+    return this.projectWorldToScreen(world.activeNpc.pos, 2.35);
+  }
+
+  public getBarkScreenCoords(world: GameWorldState): ScreenProjection | null {
+    if (!world.npcBark) return null;
+    return this.projectWorldToScreen(world.npcBark.pos, 2.3);
   }
 
   public update(world: GameWorldState, dt: number): void {
@@ -373,10 +421,30 @@ export class ArenaScene {
       const preset = getAtmosphereForNight(world.runState.currentNight);
       this.scene.background = new THREE.Color(preset.fogColor);
       (this.scene.fog as THREE.FogExp2).color.setHex(preset.fogColor);
+      (this.scene.fog as THREE.FogExp2).density = preset.fogDensity * 0.65;
       this.ambientLight.color.setHex(preset.ambientColor);
+      this.fireLight.color.setHex(preset.fireLightColor);
+      this.groundMat.color.setHex(preset.groundTint);
     }
 
-    // Smooth Camera Follow + Screen Shake first so all billboards orient cleanly to camera!
+    // Ash rain in Nights 3+
+    const showAsh = world.runState.currentNight >= 3;
+    this.ashParticles.visible = showAsh;
+    if (showAsh) {
+      const mat = this.ashParticles.material as THREE.PointsMaterial;
+      mat.color.setHex(world.runState.currentNight >= 7 ? 0xc084fc : 0xfb7185);
+      for (let i = 0; i < this.ashCount; i++) {
+        this.ashPositions[i * 3 + 1] -= dt * 2.6;
+        this.ashPositions[i * 3] += dt * 0.9;
+        if (this.ashPositions[i * 3 + 1] < 0) {
+          this.ashPositions[i * 3 + 1] = 10.5;
+          this.ashPositions[i * 3] = ((i * 73 + Math.floor(t * 7)) % 32) - 16;
+        }
+      }
+      this.ashParticles.geometry.attributes.position.needsUpdate = true;
+    }
+
+    // Camera Follow + Shake
     const targetX = world.player.pos.x * 0.42;
     const targetZ = world.player.pos.z * 0.42;
     const lerp = 1 - Math.exp(-8 * dt);
@@ -393,14 +461,14 @@ export class ArenaScene {
     );
     this.camera.lookAt(this.cameraTarget.x + shakeX, 0, this.cameraTarget.z + shakeZ);
 
-    // Keep perimeter 2D cutout props facing camera
     for (const prop of this.perimeterBillboards) {
       this.alignBillboard(prop, 1, 0, 1);
     }
 
-    // 1. Update 2.5D Orange Campfire Billboard & Light Radius
+    // Campfire & Light Radius (boosted by u_0_3 Đèn Lồng Quá Tải)
     const fireRatio = Math.max(0.08, world.runState.fireLevel / 100);
-    const lightR = getLightRadiusForFire(world.runState.fireLevel);
+    const lanternCount = countUpgrade(world.runState.ownedUpgrades, 'u_0_3');
+    const lightR = getLightRadiusForFire(world.runState.fireLevel, lanternCount);
     this.lightRadiusRing.scale.set(lightR, 1, lightR);
 
     const frameIdx = Math.floor(t * 9) % this.fireFrames.length;
@@ -410,13 +478,13 @@ export class ArenaScene {
     this.fireStandee.scale.x = fireScale;
 
     const flicker = Math.sin(t * 14) * 1.8 + Math.cos(t * 21) * 1.1;
-    this.fireLight.intensity = 50 * fireRatio + flicker;
-    this.fireLight.distance = lightR * 2.0;
+    this.fireLight.intensity = (50 + lanternCount * 12) * fireRatio + flicker;
+    this.fireLight.distance = lightR * 2.05;
 
     (this.deliveryRing.material as THREE.MeshBasicMaterial).opacity =
       world.carryingWoodCount > 0 ? 0.58 + Math.sin(t * 8) * 0.2 : 0.16;
 
-    // 2. Update 🔵 Blue Player 2D Billboard Standee (Paper-cutout walk wobble & flip!)
+    // Player Standee
     const frenzy = isEmberFrenzy(world.runState.fireLevel);
     const walkBob =
       world.player.isMoving && world.player.dashTimer <= 0
@@ -447,7 +515,6 @@ export class ArenaScene {
 
     this.playerAimRing.rotation.y = -world.aimAngle;
 
-    // Carried Soul Wood 2D Pixel Icons floating above/beside player
     const shownWood = Math.min(5, world.carryingWoodCount);
     while (this.carryStackGroup.children.length < shownWood) {
       const icon = createBillboardStandee(this.woodTex, 0.55, 0.55, true);
@@ -463,7 +530,6 @@ export class ArenaScene {
       this.alignBillboard(icon, 1, 0, 1);
     }
 
-    // Orbiting 2D Fire Sprites (u_1_3)
     const hasOrbit = countUpgrade(world.runState.ownedUpgrades, 'u_1_3') > 0;
     this.orbitGroup.visible = hasOrbit;
     if (hasOrbit) {
@@ -474,16 +540,10 @@ export class ArenaScene {
       }
     }
 
-    // 3. Sync 🔴 Red Enemy 2D Standees
     this.syncEnemies(world, t);
-
-    // 4. Sync 🟠 Soul Wood 2D Standees
+    this.syncProjectiles(world, t);
     this.syncWoods(world, t);
-
-    // 5. Sync 🟡 Yellow NPC 2D Standee + Yellow Truce Ring
     this.syncNpc(world, t);
-
-    // 6. Sync 2.5D Ground Slash Arcs & Shockwaves
     this.syncEffects(world, t);
 
     this.renderer.render(this.scene, this.camera);
@@ -491,19 +551,25 @@ export class ArenaScene {
 
   private createEnemyStandee(enemy: EnemyEntity) {
     const root = new THREE.Group();
-    const size = enemy.kind === 'elite' ? 2.45 : enemy.kind === 'thief' ? 1.25 : 1.55;
+    const size =
+      enemy.kind === 'elite'
+        ? 2.45
+        : enemy.kind === 'thief'
+          ? 1.25
+          : enemy.kind === 'ranged'
+            ? 1.7
+            : 1.55;
     const standee = createBillboardStandee(this.enemyTexMap[enemy.kind], size, size, false);
     root.add(standee);
 
-    // Subtle red ground marker disc so 2D sprites feel anchored to 3D floor
     const discGeo = new THREE.CircleGeometry(enemy.radius * 0.85, 16);
     discGeo.rotateX(-Math.PI / 2);
     const disc = new THREE.Mesh(
       discGeo,
       new THREE.MeshBasicMaterial({
-        color: 0xef4444,
+        color: enemy.kind === 'ranged' ? 0xc026d3 : 0xef4444,
         transparent: true,
-        opacity: 0.24,
+        opacity: 0.25,
         side: THREE.DoubleSide,
       }),
     );
@@ -526,8 +592,9 @@ export class ArenaScene {
 
       const target = enemy.kind === 'thief' ? { x: 0, z: 0 } : world.player.pos;
       const flip: 1 | -1 = target.x >= enemy.pos.x ? 1 : -1;
-      const hop = Math.abs(Math.sin(t * 11 + enemy.id)) * 0.1;
-      const wobble = Math.sin(t * 11 + enemy.id) * 0.08;
+      const speedMult = enemy.slowTimer > 0 ? 0.5 : 1.0;
+      const hop = Math.abs(Math.sin(t * 11 * speedMult + enemy.id)) * 0.1;
+      const wobble = Math.sin(t * 11 * speedMult + enemy.id) * 0.08;
 
       entry.root.position.set(enemy.pos.x, 0, enemy.pos.z);
       entry.standee.position.y = hop;
@@ -538,6 +605,10 @@ export class ArenaScene {
         mat.map = this.enemyFlashTexMap[entry.kind];
         mat.emissive.setHex(0xffffff);
         mat.emissiveIntensity = 0.9;
+      } else if (enemy.slowTimer > 0) {
+        mat.map = this.enemyTexMap[entry.kind];
+        mat.emissive.setHex(0x9333ea);
+        mat.emissiveIntensity = 0.55;
       } else {
         mat.map = this.enemyTexMap[entry.kind];
         mat.emissive.setHex(0x7f1d1d);
@@ -553,13 +624,37 @@ export class ArenaScene {
     }
   }
 
+  private syncProjectiles(world: GameWorldState, t: number): void {
+    const activeIds = new Set<number>();
+    for (const proj of world.projectiles) {
+      activeIds.add(proj.id);
+      let standee = this.projectileStandees.get(proj.id);
+      if (!standee) {
+        standee = createBillboardStandee(this.projTex, 0.72, 0.72, true);
+        this.projectileStandees.set(proj.id, standee);
+        this.scene.add(standee);
+      }
+      standee.position.set(proj.pos.x, 0.35, proj.pos.z);
+      this.alignBillboard(standee, 1, Math.sin(t * 18 + proj.id) * 0.2, 1);
+    }
+
+    for (const [id, standee] of this.projectileStandees.entries()) {
+      if (!activeIds.has(id)) {
+        this.scene.remove(standee);
+        standee.geometry.dispose();
+        this.projectileStandees.delete(id);
+      }
+    }
+  }
+
   private syncWoods(world: GameWorldState, t: number): void {
     const activeIds = new Set<number>();
+    const woodSize = world.smallWoodPenaltyCount > 0 ? 0.48 : 0.72;
     for (const wood of world.woods) {
       activeIds.add(wood.id);
       let standee = this.woodStandees.get(wood.id);
       if (!standee) {
-        standee = createBillboardStandee(this.woodTex, 0.72, 0.72, true);
+        standee = createBillboardStandee(this.woodTex, woodSize, woodSize, true);
         this.woodStandees.set(wood.id, standee);
         this.scene.add(standee);
       }
@@ -581,6 +676,7 @@ export class ArenaScene {
         this.scene.remove(this.npcGroup);
         this.npcGroup = null;
         this.npcStandee = null;
+        this.currentNpcKind = null;
       }
       if (this.npcLight) {
         this.scene.remove(this.npcLight);
@@ -589,9 +685,17 @@ export class ArenaScene {
       return;
     }
 
+    if (this.npcGroup && this.currentNpcKind !== world.activeNpc.npcId) {
+      this.scene.remove(this.npcGroup);
+      this.npcGroup = null;
+      this.npcStandee = null;
+    }
+
     if (!this.npcGroup) {
       const group = new THREE.Group();
-      this.npcStandee = createBillboardStandee(this.npcTex, 1.95, 2.15, false);
+      this.currentNpcKind = world.activeNpc.npcId;
+      const tex = this.npcTexMap[world.activeNpc.npcId] ?? this.npcTexMap.npc_ash;
+      this.npcStandee = createBillboardStandee(tex, 1.95, 2.05, false);
       const npcMat = this.npcStandee.material as THREE.MeshStandardMaterial;
       npcMat.emissive.setHex(0xa16207);
       npcMat.emissiveIntensity = 0.35;
@@ -630,8 +734,10 @@ export class ArenaScene {
       this.npcGroup = group;
       this.scene.add(group);
 
-      this.npcLight = new THREE.PointLight(0xfde047, 15, 8, 1.5);
-      this.scene.add(this.npcLight);
+      if (!this.npcLight) {
+        this.npcLight = new THREE.PointLight(0xfde047, 15, 8, 1.5);
+        this.scene.add(this.npcLight);
+      }
     }
 
     this.npcGroup.position.set(world.activeNpc.pos.x, 0, world.activeNpc.pos.z);
@@ -652,7 +758,7 @@ export class ArenaScene {
   }
 
   private syncEffects(world: GameWorldState, t: number): void {
-    // 1. Flat 2.5D Fan Slash Arcs
+    // 1. Slash Arcs
     const slashIds = new Set<number>();
     for (const s of world.slashes) {
       slashIds.add(s.id);
@@ -683,16 +789,17 @@ export class ArenaScene {
       }
     }
 
-    // 2. Shockwaves
+    // 2. Shockwaves & u_1_2 Crimson Explosions
     const waveIds = new Set<number>();
     for (const w of world.shockwaves) {
       waveIds.add(w.id);
       let mesh = this.shockwaveMeshes.get(w.id);
       if (!mesh) {
-        const geo = new THREE.RingGeometry(0.82, 1.0, 48);
+        const geo = new THREE.RingGeometry(0.75, 1.0, 48);
         geo.rotateX(-Math.PI / 2);
+        const hex = w.color === 'gold' ? 0xfacc15 : w.color === 'crimson' ? 0xef4444 : 0xfb923c;
         const mat = new THREE.MeshBasicMaterial({
-          color: w.color === 'gold' ? 0xfacc15 : 0xfb923c,
+          color: hex,
           transparent: true,
           opacity: 0.9,
           side: THREE.DoubleSide,
@@ -703,7 +810,7 @@ export class ArenaScene {
         this.scene.add(mesh);
       }
       const progress = 1 - w.timer / w.maxTimer;
-      const curR = Math.max(0.5, progress * w.maxRadius);
+      const curR = Math.max(0.4, progress * w.maxRadius);
       mesh.scale.set(curR, 1, curR);
       (mesh.material as THREE.MeshBasicMaterial).opacity = (1 - progress) * 0.9;
     }
@@ -716,7 +823,7 @@ export class ArenaScene {
       }
     }
 
-    // 3. Dash Fire 2D Standees (u_0_2)
+    // 3. Dash Fire Standees (u_0_2)
     const trailIds = new Set<number>();
     for (const node of world.dashTrailNodes) {
       trailIds.add(node.id);
@@ -738,6 +845,36 @@ export class ArenaScene {
         this.trailStandees.delete(id);
       }
     }
+
+    // 4. Shadow Slow Zones (u_2_2 Kéo Cắt Không Gian)
+    const zoneIds = new Set<number>();
+    for (const zone of world.shadowZones) {
+      zoneIds.add(zone.id);
+      let mesh = this.shadowZoneMeshes.get(zone.id);
+      if (!mesh) {
+        const geo = new THREE.CircleGeometry(zone.radius, 32);
+        geo.rotateX(-Math.PI / 2);
+        const mat = new THREE.MeshBasicMaterial({
+          color: 0x7e22ce,
+          transparent: true,
+          opacity: 0.34,
+          side: THREE.DoubleSide,
+        });
+        mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(zone.pos.x, 0.025, zone.pos.z);
+        this.shadowZoneMeshes.set(zone.id, mesh);
+        this.scene.add(mesh);
+      }
+      (mesh.material as THREE.MeshBasicMaterial).opacity = Math.min(0.35, zone.timer * 0.25);
+    }
+    for (const [id, mesh] of this.shadowZoneMeshes.entries()) {
+      if (!zoneIds.has(id)) {
+        this.scene.remove(mesh);
+        mesh.geometry.dispose();
+        (mesh.material as THREE.Material).dispose();
+        this.shadowZoneMeshes.delete(id);
+      }
+    }
   }
 
   public resize(width: number, height: number): void {
@@ -752,11 +889,14 @@ export class ArenaScene {
     this.groundTexture.dispose();
     this.playerTex.dispose();
     this.playerFlashTex.dispose();
-    this.npcTex.dispose();
+    this.projTex.dispose();
     this.woodTex.dispose();
     this.treeTex.dispose();
     this.postTex.dispose();
     for (const f of this.fireFrames) f.dispose();
+    for (const k of Object.keys(this.npcTexMap) as Array<'solo' | 'npc_ash' | 'npc_shadow'>) {
+      this.npcTexMap[k].dispose();
+    }
     for (const k of Object.keys(this.enemyTexMap) as EnemyKind[]) {
       this.enemyTexMap[k].dispose();
       this.enemyFlashTexMap[k].dispose();

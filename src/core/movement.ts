@@ -52,6 +52,7 @@ export function normalizeMoveInput(input: Vec2): Vec2 {
 export function triggerDash(
   body: PlayerBody,
   moveInput: Vec2,
+  cooldownBonus = 0,
 ): { body: PlayerBody; triggered: boolean } {
   if (body.dashCooldown > 0 || body.dashTimer > 0) {
     return { body, triggered: false };
@@ -66,7 +67,7 @@ export function triggerDash(
     body: {
       ...body,
       dashTimer: DASH_DURATION,
-      dashCooldown: DASH_COOLDOWN,
+      dashCooldown: DASH_COOLDOWN + Math.max(0, cooldownBonus),
       dashDir,
     },
   };

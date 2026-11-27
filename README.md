@@ -1,21 +1,23 @@
 # Chợ Đêm Ranh Giới (*Ember Market*)
 
-> **2.5D Action Roguelike + Risk-Reward Trading** — Bản nguyên mẫu trực quan (**3D Graybox Capsule/Cube**) cho phép chơi thử ngay toàn bộ vòng lặp cốt lõi.
+> **2.5D Action Roguelike + Risk-Reward Trading** — Sprite 2D Pixel Art dựng đứng (*Billboard Standee*) có đổ bóng 3D trong đấu trường tròn tối giản.
 
-## Quy ước Màu Sắc Trực Quan (Graybox)
-- **🔵 Xanh lam (Capsule):** Bạn (*Kẻ Gác Đèn*) — di chuyển, lướt, chém quạt theo hướng chuột, vác Củi Hồn sau lưng.
-- **🔴 Đỏ (Capsule / Cube):** Quái vật (Quái càn, Kẻ Trộm Than lao vào hút lửa, Quái Tinh Anh khổng lồ có sừng).
-- **🟠 Cam (Khối lửa & Củi nhỏ):** Lửa Trại trung tâm (nguồn sáng co giãn theo `%` lửa) & Củi Hồn rớt ra khi hạ quái.
-- **🟡 Vàng (Capsule + Vòng tròn vàng):** NPC Giao dịch — tạo vùng đình chiến chặn quái, cho phép **Mua (-% Lửa)**, **Mặc cả (nhận bất lợi)** hoặc **Bỏ đi**, kết thúc bằng sóng xung kích vàng đẩy văng quái.
+## Tiến độ hiện tại — Hoàn thành Ngày 1 & Ngày 2
+- [x] **Sân khấu 2.5D Pixel Billboard:** Nhân vật, Quái (Càn, Trộm lửa, Đánh xa, Tinh Anh), Lửa trại, Củi Hồn, và 2 NPC (`Gã Buôn Tro`, `Bà Lão Khâu Bóng`) dựng 2D Billboard đổ bóng 3D sắc nét.
+- [x] **Nhịp Đêm & Tờ Biên Lai Đòi Nợ (5s):** State Machine `COMBAT ⇄ NIGHT_RECEIPT` kèm hóa đơn châm biếm giữa các đêm, hiệu ứng **Mưa Tro Đỏ** từ Đêm 3+.
+- [x] **Trọn bộ 12 Nâng cấp (Bộ 0 Solo, Bộ 1 Buôn Tro, Bộ 2 Khâu Bóng):** Đầy đủ hiệu ứng *Mua (-% Lửa)*, *Mặc cả (nhận bất lợi)*, *Bỏ đi* (mở khóa Bộ 0 khi bỏ đi liên tiếp), nổ diện rộng (`u_1_2`), vùng bóng làm chậm (`u_2_2`), búp bê hồi sinh (`u_2_3`), né đòn Frenzy (`u_2_4`).
+- [x] **UX Giao dịch & Debug (`F1`):** Mũi tên chỉ hướng khi NPC ở ngoài khung nhìn, bong bóng thoại (*Barking*), và ngăn kéo **Debug Console (`F1`)**.
+- [x] **Kiểm thử tự động (`Vitest`):** 17/17 unit tests pass.
 
-## Điều khiển & Phím Test Nhanh
+## Điều khiển
 - `W A S D` / Phím mũi tên: Di chuyển
 - `Chuột`: Nhắm hướng chém (tự động chém khi quái vào tầm hoặc Click chuột trái)
-- `Shift` / `Space`: Lướt (*Dash*)
-- `1` / `2` / `3` (hoặc bấm nút trên đầu NPC): Mua / Mặc cả / Bỏ đi khi đứng trong vòng vàng
-- Thanh công cụ Test nhanh góc dưới phải: `T` (Gọi NPC Vàng), `G` (Gọi đợt Quái Đỏ), `F` (Test Ember Frenzy `<30%` lửa), `H` (+30% Lửa), `R` (Chơi lại)
+- `Shift` / `Space`: Lướt (*Dash*) — hoặc bấm `Space` để bỏ qua chờ ở màn hình Biên Lai
+- `1` / `2` / `3`: Mua / Mặc cả / Bỏ đi khi đứng trong vòng vàng NPC
+- `F1`: Bật/tắt bảng **Debug Console** (nhảy đêm, gọi NPC/quái, nhận nhanh 12 nâng cấp, test Biên Lai)
+- `R`: Bắt đầu lại ca trực
 
-## Chạy dự án
+## Chạy dự án cục bộ
 ```powershell
 npm.cmd install
 npm.cmd run dev

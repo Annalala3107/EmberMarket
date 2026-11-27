@@ -1,21 +1,30 @@
 import { DASH_COOLDOWN } from '../core/constants.ts';
-import type { GameWorldState, TradeChoice } from '../core/types.ts';
-import { GRAYBOX_UPGRADE_POOL } from '../core/upgrades.ts';
+import type { EnemyKind, GameWorldState, TradeChoice } from '../core/types.ts';
+import { getUpgradeById, UPGRADE_CATALOG } from '../core/upgrades.ts';
 import { isEmberFrenzy } from '../core/world.ts';
 import { getAtmosphereForNight } from '../data/atmosphere.ts';
 import type { ScreenProjection } from '../render/ArenaScene.ts';
 
 export interface HudCallbacks {
   onTradeChoice: (choice: TradeChoice) => void;
-  onSpawnNpc: () => void;
-  onSpawnWave: () => void;
+  onSkipReceipt: () => void;
+  onJumpNight: (night: number) => void;
+  onSpawnNpc: (npcId?: 'solo' | 'npc_ash' | 'npc_shadow') => void;
+  onSpawnEnemy: (kind: EnemyKind) => void;
+  onTriggerReceipt: () => void;
   onToggleFrenzy: () => void;
   onRefuelFire: () => void;
+  onToggleGodMode: () => void;
+  onGrantUpgrade: (id: string) => void;
   onRestart: () => void;
 }
 
 /**
- * Interactive Graybox HUD + Floating NPC Visual Trade Card + Quick Sandbox Test Bar.
+ * Day 2 HUD:
+ * - Clean combat HUD + 12-upgrade chips
+ * - Floating NPC Visual Trade Card + Offscreen Directional Arrow + NPC Bark bubble
+ * - 5-second Debt Receipt (Biên Lai Đòi Nợ) modal between nights
+ * - Toggleable F1 Debug Console Drawer
  */
 export class HudOverlay {
   private readonly vignetteEl: HTMLDivElement;
@@ -42,6 +51,21 @@ export class HudOverlay {
   private readonly buyBtnEl: HTMLButtonElement;
   private readonly bargainBtnEl: HTMLButtonElement;
 
+  private readonly barkBubbleEl: HTMLDivElement;
+  private readonly offscreenArrowEl: HTMLDivElement;
+
+  private readonly receiptModalEl: HTMLDivElement;
+  private readonly receiptNightEl: HTMLDivElement;
+  private readonly receiptLineEl: HTMLDivElement;
+  private readonly receiptKillsEl: HTMLSpanElement;
+  private readonly receiptFeeEl: HTMLSpanElement;
+  private readonly receiptSoldEl: HTMLSpanElement;
+  private readonly receiptSkipBtnEl: HTMLButtonElement;
+
+  private readonly debugDrawerEl: HTMLDivElement;
+  private readonly godModeBtnEl: HTMLButtonElement;
+  private debugOpen = false;
+
   private readonly gameOverEl: HTMLDivElement;
   private readonly gameOverReasonEl: HTMLParagraphElement;
   private lastUpgradeCount = -1;
@@ -56,13 +80,13 @@ export class HudOverlay {
     this.root.innerHTML = `
       <div class="hud-top">
         <div class="hud-badge">
-          <div class="hud-title">Chợ Đêm Ranh Giới — 2.5D Pixel Billboard</div>
+          <div class="hud-title">Chợ Đêm Ranh Giới — Ngày 2 (2.5D)</div>
           <div class="hud-subtitle" data-night-label>Đêm 1 • Sương Mù Xanh</div>
           <div class="legend-row">
-            <span><i class="dot dot--blue"></i>Bạn (Sprite Xanh)</span>
-            <span><i class="dot dot--red"></i>Quái (Sprite Đỏ)</span>
-            <span><i class="dot dot--orange"></i>Lửa &amp; Củi (Cam)</span>
-            <span><i class="dot dot--yellow"></i>NPC (Sprite Vàng)</span>
+            <span><i class="dot dot--blue"></i>Bạn</span>
+            <span><i class="dot dot--red"></i>Quái / Đánh xa</span>
+            <span><i class="dot dot--orange"></i>Lửa &amp; Củi</span>
+            <span><i class="dot dot--yellow"></i>NPC (Tro / Bóng)</span>
           </div>
         </div>
 
@@ -77,7 +101,7 @@ export class HudOverlay {
             </div>
           </div>
           <div class="frenzy-pill" data-frenzy-pill>
-            🔥 EMBER FRENZY (&lt;30% Lửa): x2 Sát thương • x1.5 Tốc chạy!
+            🔥 EMBER FRENZY (&lt;30% Lửa): Tăng mạnh ST &amp; Tốc chạy!
           </div>
           <div>
             <div class="stat-row">
@@ -108,18 +132,11 @@ export class HudOverlay {
       <div class="hud-bottom">
         <div class="controls-hint">
           <kbd>WASD</kbd> Di chuyển •
-          <kbd>Chuột</kbd> Nhắm &amp; Tự chém (hoặc Click trái) •
+          <kbd>Chuột</kbd> Nhắm &amp; Tự chém •
           <kbd>Shift</kbd> Lướt •
-          <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> Giao dịch trong vòng vàng
+          <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> Giao dịch
         </div>
-
-        <div class="sandbox-bar">
-          <button class="sandbox-btn" data-act="npc">🟡 Gọi NPC (T)</button>
-          <button class="sandbox-btn" data-act="wave">🔴 Gọi Quái (G)</button>
-          <button class="sandbox-btn" data-act="frenzy">🔥 Test Frenzy 25% (F)</button>
-          <button class="sandbox-btn" data-act="heal">🟠 +30% Lửa (H)</button>
-          <button class="sandbox-btn" data-act="restart">🔄 Chơi lại (R)</button>
-        </div>
+        <button class="debug-toggle-btn" data-debug-toggle>🛠️ Debug (F1)</button>
       </div>
     `;
     container.appendChild(this.root);
@@ -133,18 +150,81 @@ export class HudOverlay {
         <span data-npc-name>🟡 NPC</span>
         <span data-npc-timer>9.0s</span>
       </div>
-      <div class="npc-visual-equation" data-npc-eq>🔥 -18% ➔ 🗡️</div>
+      <div class="npc-visual-equation" data-npc-eq></div>
       <div class="npc-offer-desc" data-npc-desc></div>
-      <div class="npc-step-hint" data-npc-hint>👉 Bước vào vòng tròn vàng để giao dịch (Quái không thể vào!)</div>
+      <div class="npc-step-hint" data-npc-hint></div>
       <div class="npc-actions" data-npc-actions style="display: none">
         <button class="trade-btn trade-btn--buy" data-trade="BUY">[1] Mua</button>
-        <button class="trade-btn trade-btn--bargain" data-trade="BARGAIN">[2] Mặc cả (0% Lửa)</button>
-        <button class="trade-btn" data-trade="LEAVE">[3] Bỏ đi (Nổ sóng đẩy quái)</button>
+        <button class="trade-btn trade-btn--bargain" data-trade="BARGAIN">[2] Mặc cả</button>
+        <button class="trade-btn" data-trade="LEAVE">[3] Bỏ đi</button>
       </div>
     `;
     container.appendChild(this.npcPopupEl);
 
-    // Game Over Overlay
+    // Bark Speech Bubble
+    this.barkBubbleEl = document.createElement('div');
+    this.barkBubbleEl.className = 'npc-bark-bubble';
+    this.barkBubbleEl.style.display = 'none';
+    container.appendChild(this.barkBubbleEl);
+
+    // Off-screen NPC directional arrow
+    this.offscreenArrowEl = document.createElement('div');
+    this.offscreenArrowEl.className = 'npc-offscreen-arrow';
+    this.offscreenArrowEl.style.display = 'none';
+    container.appendChild(this.offscreenArrowEl);
+
+    // 5-second Debt Receipt Modal
+    this.receiptModalEl = document.createElement('div');
+    this.receiptModalEl.className = 'receipt-modal';
+    this.receiptModalEl.innerHTML = `
+      <div class="receipt-paper">
+        <div class="receipt-corp">TẬP ĐOÀN ÂM PHỦ • BIÊN LAI ĐÒI NỢ</div>
+        <div class="receipt-night" data-receipt-night>TỔNG KẾT CA ĐÊM 1</div>
+        <div class="receipt-line" data-receipt-line></div>
+        <div class="receipt-rows">
+          <div class="receipt-row"><span>Quái đã tiêu diệt:</span><strong data-receipt-kills>0</strong></div>
+          <div class="receipt-row"><span>Phí phát sinh ca trực:</span><strong data-receipt-fee>0 xu</strong></div>
+          <div class="receipt-row"><span>Tổng % Lửa đã bán:</span><strong data-receipt-sold>0%</strong></div>
+        </div>
+        <button class="receipt-skip-btn" data-receipt-skip>
+          Tiếp tục sang đêm mới (5.0s) [Space]
+        </button>
+      </div>
+    `;
+    container.appendChild(this.receiptModalEl);
+
+    // F1 Debug Drawer
+    this.debugDrawerEl = document.createElement('div');
+    this.debugDrawerEl.className = 'debug-drawer';
+    const upgradeButtonsHtml = UPGRADE_CATALOG.map(
+      (u) => `<button class="sandbox-btn" data-grant="${u.id}" title="${u.shortDesc}">${u.icon} ${u.id}</button>`,
+    ).join('');
+    this.debugDrawerEl.innerHTML = `
+      <div class="debug-section-title">⏱️ Nhịp Đêm &amp; Lửa</div>
+      <div class="debug-grid">
+        <button class="sandbox-btn" data-dbg="night1">Đêm 1 (Xanh)</button>
+        <button class="sandbox-btn" data-dbg="night3">Đêm 3 (Mưa Tro)</button>
+        <button class="sandbox-btn" data-dbg="night5">Đêm 5</button>
+        <button class="sandbox-btn" data-dbg="receipt">🧾 Test Biên Lai</button>
+        <button class="sandbox-btn" data-dbg="frenzy">🔥 Frenzy 25%</button>
+        <button class="sandbox-btn" data-dbg="heal">🟠 +30% Lửa</button>
+        <button class="sandbox-btn" data-dbg="god">🛡️ God Mode</button>
+        <button class="sandbox-btn" data-dbg="restart">🔄 Reset</button>
+      </div>
+      <div class="debug-section-title">🟡 Gọi NPC &amp; 🔴 Gọi Quái</div>
+      <div class="debug-grid">
+        <button class="sandbox-btn" data-dbg="npc_ash">NPC Buôn Tro</button>
+        <button class="sandbox-btn" data-dbg="npc_shadow">NPC Khâu Bóng</button>
+        <button class="sandbox-btn" data-dbg="npc_solo">Bộ 0 Solo</button>
+        <button class="sandbox-btn" data-dbg="spawn_ranged">Quái Đánh Xa</button>
+        <button class="sandbox-btn" data-dbg="spawn_elite">Quái Tinh Anh</button>
+      </div>
+      <div class="debug-section-title">✨ Nhận nhanh 12 Nâng cấp (Bộ 0–2)</div>
+      <div class="debug-grid">${upgradeButtonsHtml}</div>
+    `;
+    container.appendChild(this.debugDrawerEl);
+
+    // Game Over Modal
     this.gameOverEl = document.createElement('div');
     this.gameOverEl.className = 'gameover-modal';
     this.gameOverEl.innerHTML = `
@@ -179,16 +259,21 @@ export class HudOverlay {
     this.buyBtnEl = this.npcPopupEl.querySelector('[data-trade="BUY"]')!;
     this.bargainBtnEl = this.npcPopupEl.querySelector('[data-trade="BARGAIN"]')!;
 
+    this.receiptNightEl = this.receiptModalEl.querySelector('[data-receipt-night]')!;
+    this.receiptLineEl = this.receiptModalEl.querySelector('[data-receipt-line]')!;
+    this.receiptKillsEl = this.receiptModalEl.querySelector('[data-receipt-kills]')!;
+    this.receiptFeeEl = this.receiptModalEl.querySelector('[data-receipt-fee]')!;
+    this.receiptSoldEl = this.receiptModalEl.querySelector('[data-receipt-sold]')!;
+    this.receiptSkipBtnEl = this.receiptModalEl.querySelector('[data-receipt-skip]')!;
+
+    this.godModeBtnEl = this.debugDrawerEl.querySelector('[data-dbg="god"]')!;
     this.gameOverReasonEl = this.gameOverEl.querySelector('[data-gameover-reason]')!;
 
-    // Wire Sandbox & Trade Events
-    this.root.querySelector('[data-act="npc"]')!.addEventListener('click', callbacks.onSpawnNpc);
-    this.root.querySelector('[data-act="wave"]')!.addEventListener('click', callbacks.onSpawnWave);
+    // Event bindings
     this.root
-      .querySelector('[data-act="frenzy"]')!
-      .addEventListener('click', callbacks.onToggleFrenzy);
-    this.root.querySelector('[data-act="heal"]')!.addEventListener('click', callbacks.onRefuelFire);
-    this.root.querySelector('[data-act="restart"]')!.addEventListener('click', callbacks.onRestart);
+      .querySelector('[data-debug-toggle]')!
+      .addEventListener('click', () => this.toggleDebugDrawer());
+    this.receiptSkipBtnEl.addEventListener('click', callbacks.onSkipReceipt);
     this.gameOverEl
       .querySelector('[data-gameover-restart]')!
       .addEventListener('click', callbacks.onRestart);
@@ -196,13 +281,47 @@ export class HudOverlay {
     this.npcPopupEl.querySelectorAll<HTMLButtonElement>('[data-trade]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        const choice = btn.dataset.trade as TradeChoice;
-        callbacks.onTradeChoice(choice);
+        callbacks.onTradeChoice(btn.dataset.trade as TradeChoice);
+      });
+    });
+
+    this.debugDrawerEl.querySelectorAll<HTMLButtonElement>('[data-dbg]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const act = btn.dataset.dbg;
+        if (act === 'night1') callbacks.onJumpNight(1);
+        else if (act === 'night3') callbacks.onJumpNight(3);
+        else if (act === 'night5') callbacks.onJumpNight(5);
+        else if (act === 'receipt') callbacks.onTriggerReceipt();
+        else if (act === 'frenzy') callbacks.onToggleFrenzy();
+        else if (act === 'heal') callbacks.onRefuelFire();
+        else if (act === 'god') callbacks.onToggleGodMode();
+        else if (act === 'restart') callbacks.onRestart();
+        else if (act === 'npc_ash') callbacks.onSpawnNpc('npc_ash');
+        else if (act === 'npc_shadow') callbacks.onSpawnNpc('npc_shadow');
+        else if (act === 'npc_solo') callbacks.onSpawnNpc('solo');
+        else if (act === 'spawn_ranged') callbacks.onSpawnEnemy('ranged');
+        else if (act === 'spawn_elite') callbacks.onSpawnEnemy('elite');
+      });
+    });
+
+    this.debugDrawerEl.querySelectorAll<HTMLButtonElement>('[data-grant]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.grant;
+        if (id) callbacks.onGrantUpgrade(id);
       });
     });
   }
 
-  public update(world: GameWorldState, npcScreen: ScreenProjection | null): void {
+  public toggleDebugDrawer(): void {
+    this.debugOpen = !this.debugOpen;
+    this.debugDrawerEl.classList.toggle('is-open', this.debugOpen);
+  }
+
+  public update(
+    world: GameWorldState,
+    npcScreen: ScreenProjection | null,
+    barkScreen: ScreenProjection | null,
+  ): void {
     const preset = getAtmosphereForNight(world.runState.currentNight);
     const remainNight = Math.max(0, Math.ceil(world.nightDuration - world.nightTimer));
     this.nightLabelEl.textContent = `Đêm ${world.runState.currentNight} (${remainNight}s) • ${preset.label}`;
@@ -215,9 +334,10 @@ export class HudOverlay {
     this.frenzyPillEl.classList.toggle('is-active', frenzy);
     this.vignetteEl.classList.toggle('is-active', frenzy);
 
+    const maxDashCd = DASH_COOLDOWN + world.dashCooldownBonus;
     const dashReadyPct = Math.max(
       0,
-      Math.min(100, ((DASH_COOLDOWN - world.player.dashCooldown) / DASH_COOLDOWN) * 100),
+      Math.min(100, ((maxDashCd - world.player.dashCooldown) / maxDashCd) * 100),
     );
     this.dashBarEl.style.width = `${dashReadyPct}%`;
     this.dashValueEl.textContent =
@@ -228,18 +348,20 @@ export class HudOverlay {
     ).join(' ');
     this.killsValueEl.textContent = String(world.killsCount);
 
-    if (world.carryingWoodCount > 0) {
-      this.woodCarryEl.textContent = `🪵 Đang vác ${world.carryingWoodCount} Củi (+${Math.round(world.carryingWoodValue)}% Lửa) ➔ Lại gần Lửa Cam để nạp!`;
+    if (world.woodBlockTimer > 0) {
+      this.woodCarryEl.textContent = `🚫 Bị khóa nhặt Củi (${world.woodBlockTimer.toFixed(1)}s)`;
+    } else if (world.carryingWoodCount > 0) {
+      this.woodCarryEl.textContent = `🪵 Đang vác ${world.carryingWoodCount} Củi (+${Math.round(world.carryingWoodValue)}% Lửa) ➔ Lại gần Lửa Cam!`;
     } else {
-      this.woodCarryEl.textContent = '🪵 Củi Hồn đang vác: 0 (Hạ quái đỏ để nhặt củi)';
+      this.woodCarryEl.textContent = '🪵 Củi Hồn đang vác: 0 (Hạ quái đỏ để nhặt)';
     }
 
     if (world.runState.ownedUpgrades.length !== this.lastUpgradeCount) {
       this.lastUpgradeCount = world.runState.ownedUpgrades.length;
       this.upgradesRowEl.innerHTML = world.runState.ownedUpgrades
         .map((id) => {
-          const meta = GRAYBOX_UPGRADE_POOL.find((u) => u.id === id);
-          return `<span class="upgrade-chip" title="${meta?.name ?? id}">${meta?.icon ?? '✨'} ${meta?.name ?? id}</span>`;
+          const meta = getUpgradeById(id);
+          return `<span class="upgrade-chip" title="${meta?.shortDesc ?? id}">${meta?.icon ?? '✨'} ${meta?.name ?? id}</span>`;
         })
         .join('');
     }
@@ -251,16 +373,16 @@ export class HudOverlay {
       this.bannerEl.style.display = 'none';
     }
 
-    // Update Floating NPC Trade UI
-    if (world.activeNpc && npcScreen) {
+    this.godModeBtnEl.classList.toggle('is-active', world.godMode);
+
+    // Floating NPC Trade Card + Offscreen Indicator
+    if (world.activeNpc && npcScreen && world.phase === 'COMBAT') {
       const { offer, timer, playerInside } = world.activeNpc;
       this.npcPopupEl.style.display = 'block';
       this.npcPopupEl.style.left = `${npcScreen.x}px`;
       this.npcPopupEl.style.top = `${npcScreen.y}px`;
 
-      this.npcNameEl.textContent = npcScreen.inViewport
-        ? `🟡 ${offer.npcName}`
-        : `🧭 Hướng NPC Vàng (${offer.npcName})`;
+      this.npcNameEl.textContent = `🟡 ${offer.npcName}`;
       this.npcTimerEl.textContent = `⏳ ${timer.toFixed(1)}s`;
       this.npcEquationEl.textContent = `[🔥 -${offer.fireCost}% Lửa] ➔ [${offer.icon} ${offer.name}]`;
       this.npcDescEl.textContent = offer.shortDesc;
@@ -268,17 +390,54 @@ export class HudOverlay {
       if (playerInside) {
         this.npcHintEl.textContent = '🛡️ Đang trong Vòng Đình Chiến (An toàn khỏi quái!)';
         this.npcActionsEl.style.display = 'flex';
-        this.buyBtnEl.textContent = `[1] Mua: -${offer.fireCost}% Lửa ➔ Nhận ${offer.icon}`;
-        this.bargainBtnEl.textContent = `[2] Mặc cả (0% Lửa): ${offer.bargainText}`;
+        this.buyBtnEl.textContent = `[1] Mua: -${offer.fireCost}% Lửa`;
+        this.bargainBtnEl.textContent = `[2] Mặc cả: ${offer.bargainText}`;
       } else {
-        this.npcHintEl.textContent = '👉 Bước vào vòng tròn VÀNG để mở giao dịch!';
+        this.npcHintEl.textContent = '👉 Bước vào vòng tròn VÀNG để giao dịch!';
         this.npcActionsEl.style.display = 'none';
+      }
+
+      if (!npcScreen.inViewport) {
+        const cx = window.innerWidth / 2;
+        const cy = window.innerHeight / 2;
+        const rX = window.innerWidth * 0.42;
+        const rY = window.innerHeight * 0.38;
+        const ax = cx + Math.cos(npcScreen.edgeAngle) * rX;
+        const ay = cy + Math.sin(npcScreen.edgeAngle) * rY;
+        this.offscreenArrowEl.style.display = 'block';
+        this.offscreenArrowEl.style.left = `${ax}px`;
+        this.offscreenArrowEl.style.top = `${ay}px`;
+        this.offscreenArrowEl.textContent = `🟡 ${offer.npcName} ➔`;
+      } else {
+        this.offscreenArrowEl.style.display = 'none';
       }
     } else {
       this.npcPopupEl.style.display = 'none';
+      this.offscreenArrowEl.style.display = 'none';
     }
 
-    // Game Over Modal
+    // NPC Barking Bubble
+    if (world.npcBark && barkScreen) {
+      this.barkBubbleEl.style.display = 'block';
+      this.barkBubbleEl.style.left = `${barkScreen.x}px`;
+      this.barkBubbleEl.style.top = `${barkScreen.y}px`;
+      this.barkBubbleEl.textContent = `"${world.npcBark.text}"`;
+    } else {
+      this.barkBubbleEl.style.display = 'none';
+    }
+
+    // 5-second Debt Receipt Modal
+    const showReceipt = world.phase === 'NIGHT_RECEIPT' && world.receiptState !== null;
+    this.receiptModalEl.classList.toggle('is-open', showReceipt);
+    if (showReceipt && world.receiptState) {
+      this.receiptNightEl.textContent = `TỔNG KẾT CA ĐÊM ${world.receiptState.completedNight}`;
+      this.receiptLineEl.textContent = world.receiptState.line;
+      this.receiptKillsEl.textContent = String(world.receiptState.killsThisNight);
+      this.receiptFeeEl.textContent = `${world.receiptState.feeAmount} xu (Trừ vào nợ)`;
+      this.receiptSoldEl.textContent = `${world.runState.totalFireSold}%`;
+      this.receiptSkipBtnEl.textContent = `Sang Đêm ${world.receiptState.completedNight + 1} (${world.receiptState.timer.toFixed(1)}s) • Bấm [Space]`;
+    }
+
     this.gameOverEl.classList.toggle('is-open', world.isGameOver);
     if (world.isGameOver) {
       this.gameOverReasonEl.textContent = `${world.gameOverReason ?? ''} • Sống sót tới Đêm ${world.runState.currentNight}, hạ ${world.killsCount} quái.`;

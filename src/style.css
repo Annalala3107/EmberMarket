@@ -33,7 +33,6 @@ canvas {
   transition: opacity 220ms ease;
   box-shadow: inset 0 0 110px rgba(234, 88, 12, 0.62);
 }
-
 .frenzy-vignette.is-active {
   opacity: 1;
 }
@@ -105,7 +104,7 @@ canvas {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  min-width: 245px;
+  min-width: 250px;
 }
 
 .stat-row {
@@ -130,18 +129,9 @@ canvas {
   height: 100%;
   transition: width 80ms linear;
 }
-
-.bar-fill--fire {
-  background: linear-gradient(90deg, #ea580c, #fbbf24);
-}
-
-.bar-fill--frenzy {
-  background: linear-gradient(90deg, #dc2626, #f97316);
-}
-
-.bar-fill--dash {
-  background: linear-gradient(90deg, #2563eb, #60a5fa);
-}
+.bar-fill--fire { background: linear-gradient(90deg, #ea580c, #fbbf24); }
+.bar-fill--frenzy { background: linear-gradient(90deg, #dc2626, #f97316); }
+.bar-fill--dash { background: linear-gradient(90deg, #2563eb, #60a5fa); }
 
 .frenzy-pill {
   display: none;
@@ -171,11 +161,11 @@ canvas {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
-  margin-top: 2px;
+  max-width: 250px;
 }
 
 .upgrade-chip {
-  font-size: 12px;
+  font-size: 11.5px;
   padding: 2px 7px;
   border-radius: 5px;
   background: rgba(250, 204, 21, 0.16);
@@ -199,12 +189,12 @@ canvas {
   position: fixed;
   transform: translate(-50%, -100%);
   pointer-events: auto;
-  background: rgba(15, 18, 28, 0.93);
+  background: rgba(15, 18, 28, 0.94);
   border: 2px solid #facc15;
   border-radius: 12px;
   padding: 10px 12px;
-  min-width: 250px;
-  max-width: 290px;
+  min-width: 255px;
+  max-width: 300px;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
   z-index: 10;
 }
@@ -227,7 +217,7 @@ canvas {
   background: rgba(250, 204, 21, 0.1);
   border-radius: 8px;
   padding: 7px 8px;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 800;
   color: #ffffff;
 }
@@ -280,12 +270,40 @@ canvas {
   background: rgba(107, 33, 168, 0.45);
 }
 
+.npc-bark-bubble {
+  position: fixed;
+  transform: translate(-50%, -100%);
+  background: #fefce8;
+  color: #1c1917;
+  border: 2px solid #facc15;
+  border-radius: 10px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 800;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  z-index: 12;
+}
+
+.npc-offscreen-arrow {
+  position: fixed;
+  pointer-events: none;
+  background: rgba(250, 204, 21, 0.95);
+  color: #1c1917;
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 800;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+  transform: translate(-50%, -50%);
+  z-index: 11;
+}
+
 .hud-bottom {
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
   gap: 12px;
-  flex-wrap: wrap;
 }
 
 .controls-hint {
@@ -309,30 +327,149 @@ canvas {
   font-weight: 700;
 }
 
-.sandbox-bar {
+.debug-toggle-btn {
   pointer-events: auto;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  background: rgba(9, 13, 22, 0.85);
-  border: 1px solid rgba(96, 165, 250, 0.35);
+  cursor: pointer;
+  background: rgba(9, 13, 22, 0.86);
+  border: 1px solid rgba(96, 165, 250, 0.45);
+  color: #93c5fd;
   border-radius: 8px;
-  padding: 7px 9px;
+  padding: 8px 13px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.debug-toggle-btn:hover {
+  background: rgba(30, 58, 138, 0.65);
 }
 
+.debug-drawer {
+  position: fixed;
+  right: 20px;
+  bottom: 62px;
+  width: 340px;
+  max-height: 70vh;
+  overflow-y: auto;
+  pointer-events: auto;
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+  background: rgba(9, 13, 22, 0.95);
+  border: 1px solid rgba(96, 165, 250, 0.55);
+  border-radius: 12px;
+  padding: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+  z-index: 25;
+}
+.debug-drawer.is-open {
+  display: flex;
+}
+.debug-section-title {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  color: #93c5fd;
+  letter-spacing: 0.05em;
+}
+.debug-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
 .sandbox-btn {
   cursor: pointer;
   border: 1px solid rgba(148, 163, 184, 0.3);
   background: rgba(30, 41, 59, 0.9);
   color: #e2e8f0;
   border-radius: 6px;
-  padding: 5px 9px;
+  padding: 5px 8px;
   font-size: 11.5px;
   font-weight: 600;
 }
 .sandbox-btn:hover {
   background: rgba(59, 130, 246, 0.35);
   border-color: #60a5fa;
+}
+.sandbox-btn.is-active {
+  background: rgba(34, 197, 94, 0.3);
+  border-color: #4ade80;
+}
+
+/* 5s Thermal Debt Receipt Modal */
+.receipt-modal {
+  position: fixed;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(4, 6, 12, 0.72);
+  pointer-events: auto;
+  z-index: 28;
+}
+.receipt-modal.is-open {
+  display: flex;
+}
+.receipt-paper {
+  background: #f5f0e1;
+  color: #1c1917;
+  width: 370px;
+  max-width: 92vw;
+  border-radius: 4px;
+  border-top: 6px dashed #44403c;
+  border-bottom: 6px dashed #44403c;
+  padding: 20px 22px;
+  font-family: 'Consolas', 'Courier New', monospace;
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.75);
+}
+.receipt-corp {
+  text-align: center;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  border-bottom: 1px dashed #78716c;
+  padding-bottom: 8px;
+}
+.receipt-night {
+  text-align: center;
+  font-size: 15px;
+  font-weight: 800;
+  margin-top: 10px;
+}
+.receipt-line {
+  margin: 12px 0;
+  padding: 10px;
+  background: rgba(0, 0, 0, 0.06);
+  border-left: 3px solid #b91c1c;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.receipt-rows {
+  font-size: 12.5px;
+  border-top: 1px dashed #78716c;
+  border-bottom: 1px dashed #78716c;
+  padding: 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.receipt-row {
+  display: flex;
+  justify-content: space-between;
+}
+.receipt-skip-btn {
+  margin-top: 14px;
+  width: 100%;
+  cursor: pointer;
+  background: #1c1917;
+  color: #fef3c7;
+  border: none;
+  border-radius: 6px;
+  padding: 9px 12px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+}
+.receipt-skip-btn:hover {
+  background: #44403c;
 }
 
 .gameover-modal {
